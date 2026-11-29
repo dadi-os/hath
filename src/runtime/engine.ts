@@ -51,6 +51,11 @@ import { sweepCaches } from "./retention.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { sendPickups } from "./pickups.js";
 import { WakeActivity } from "./wake-activity.js";
+import { presenceOf, PresenceTracker, standingsOf, THINKING, toolActivity } from "./presence.js";
+import { PresenceFeed } from "./presence-feed.js";
+import { jobById } from "./jobs.js";
+import { jobLedger } from "./ledger.js";
+import type { AgentPresence } from "../types/domain.js";
 
 export type RuntimeLog = {
   error: (obj: unknown, msg?: string) => void;
@@ -79,6 +84,10 @@ export type Runtime = {
   enqueue: (agentId: string, reason?: string, origin?: WakeOrigin) => string;
   /** Coalesced `wake_activity` events (see wake-activity.ts). */
   wakeActivity: WakeActivity;
+  /** Each running agent's step in flight, for `presence` (see presence.ts). */
+  presence: PresenceTracker;
+  /** Coalesced `agent_presence` events (see presence-feed.ts). */
+  presenceFeed: PresenceFeed;
   /** The id of the agent's current wake, or null when it has none. */
   wakeOf: (agentId: string) => string | null;
   /** The job the agent's current wake is on, or null when it has no wake or none is on a job. */
@@ -128,6 +137,9 @@ export function createRuntime(opts: {
   };
   const wakes = new WakeStore(wakeLimits);
   const wakeActivity = new WakeActivity(opts.db, events, opts.log);
+  const presence = new PresenceTracker();
+  const presenceFeed = new PresenceFeed(events, loadPresence, opts.log);
+  presenceFeed.start();
   /** Per agent, the newest transcript seq its last finished wake covered (see settleJobs). */
   const settledThrough = new Map<string, number>();
   let pending = 0;
@@ -243,6 +255,25 @@ export function createRuntime(opts: {
     return wakes.idOf(agentId);
   }
 
+  /** loadPresence reads one agent's presence now; Nas is asked only when its watch names a helper task. */
+  async function loadPresence(agentId: string): Promise<AgentPresence> {
+    const jobId = wakeJobOf(agentId);
+    const [watch, job, standings] = await Promise.all([
+      watchOf(opts.db, agentId),
+      jobId === null ? Promise.resolve(null) : jobById(opts.db, jobId).then((row) => jobLedger(opts.db, row)),
+      standingsOf(opts.db, agentId),
+    ]);
+    const tasks = watch?.targets.some((target) => target.startsWith("task/")) === true ? await sessions.snapshot() : [];
+    return presenceOf({ working: locks.isHeld(agentId), run: presence.run(agentId), job, watch, tasks, standing: standings.get(agentId) ?? null });
+  }
+
+  /** noteActivity records what the agent's run does now and, when that changed, touches its presence. */
+  function noteActivity(agentId: string, activity: string | null): void {
+    if (presence.setActivity(agentId, activity)) {
+      presenceFeed.touch(agentId);
+    }
+  }
+
   function wakeJobOf(agentId: string): string | null {
     return wakes.peek(agentId)?.jobId ?? null;
   }
@@ -294,6 +325,8 @@ export function createRuntime(opts: {
     deliver: deliverDeps,
     enqueue,
     wakeActivity,
+    presence,
+    presenceFeed,
     wakeOf,
     wakeJobOf,
     stop,
@@ -343,6 +376,7 @@ export function createRuntime(opts: {
     let release: (() => void) | undefined;
     try {
       release = await locks.acquire(agentId, null);
+      presence.runStarted(agentId);
       events.emit({ type: "run_started", agent_id: agentId, at: new Date().toISOString() });
       try {
         const rows = await opts.db.select().from(agents).where(eq(agents.id, agentId));
@@ -353,6 +387,7 @@ export function createRuntime(opts: {
         await runAgentLoop(loopDeps(agentId));
         reportedFailures.delete(agentId);
       } finally {
+        presence.runEnded(agentId);
         events.emit({ type: "run_finished", agent_id: agentId, at: new Date().toISOString() });
       }
     } catch (err) {
@@ -508,7 +543,10 @@ export function createRuntime(opts: {
         return { ...assembled, header };
       },
       arrivalsSince: (afterSeq: number) => arrivalsSince(transcript, agentId, afterSeq),
-      executeTool: helpers.exec,
+      executeTool: (call: DwarToolUseBlock) => {
+        noteActivity(agentId, toolActivity(call));
+        return helpers.exec(call);
+      },
       logResponse: helpers.logResponse,
       logToolResult: helpers.logToolResult,
     };
@@ -571,7 +609,10 @@ export function createRuntime(opts: {
     const helpers = runHelpers(agentId);
     return {
       ...agentStepDeps(agentId),
-      call: (request: DwarChatRequest, signal?: AbortSignal) => opts.dwar.agent(request, `hath/${agentId}`, signal),
+      call: (request: DwarChatRequest, signal?: AbortSignal) => {
+        noteActivity(agentId, THINKING);
+        return opts.dwar.agent(request, `hath/${agentId}`, signal);
+      },
       interrupts,
       woke: () => clearWatch(opts.db, agentId),
       replyWithText: (text: string) => replyWithText(toolContext(agentId), text),

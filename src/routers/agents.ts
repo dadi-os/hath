@@ -15,7 +15,8 @@ import type { Db } from "../db/client.js";
 import { jobById } from "../runtime/jobs.js";
 import { jobLedger } from "../runtime/ledger.js";
 import { toAgentSession } from "../runtime/sessions.js";
-import type { AgentRecord } from "../types/domain.js";
+import { presenceOf, standingsOf } from "../runtime/presence.js";
+import type { AgentRecord, PresenceStanding } from "../types/domain.js";
 import {
   agentMessagesQuery,
   idParam,
@@ -29,32 +30,46 @@ import {
   wakesQuery,
 } from "./schemas.js";
 
-/** What a response shows beyond the stored rows: Nas's tasks and every agent's watch. */
-type Live = { db: Db; tasks: HelperTask[]; watches: Map<string, WatchRow> };
+/** What a response shows beyond the stored rows: Nas's tasks, every agent's watch, and what each agent's thread leaves open. */
+type Live = { db: Db; tasks: HelperTask[]; watches: Map<string, WatchRow>; standings: Map<string, PresenceStanding> };
 
 async function loadLive(app: FastifyInstance): Promise<Live> {
-  const [tasks, watchRows] = await Promise.all([app.runtime.sessions.snapshot(), app.db.select().from(watches)]);
-  return { db: app.db, tasks, watches: new Map(watchRows.map((row) => [row.agentId, row])) };
+  const [tasks, watchRows, standings] = await Promise.all([
+    app.runtime.sessions.snapshot(),
+    app.db.select().from(watches),
+    standingsOf(app.db, null),
+  ]);
+  return { db: app.db, tasks, watches: new Map(watchRows.map((row) => [row.agentId, row])), standings };
 }
 
 /**
  * Attach whether the agent is running, what it waits on, the job its current wake is on (null
- * when it has none), and the agent's Nas tasks for API responses.
+ * when it has none), the agent's Nas tasks, and its presence (see runtime/presence.ts) for API responses.
  */
 async function withLive(row: AgentRow, runtime: FastifyInstance["runtime"], live: Live): Promise<AgentRecord> {
   const watch = live.watches.get(row.id);
   const jobId = runtime.wakeJobOf(row.id);
+  const working = runtime.locks.isHeld(row.id);
+  const job = jobId === null ? null : await jobLedger(live.db, await jobById(live.db, jobId));
   return {
     ...toAgentRecord(row),
     running: {
-      working: runtime.locks.isHeld(row.id),
+      working,
       waiting_on:
         watch === undefined
           ? null
           : { targets: watch.targets, since: watch.since.toISOString(), wakes_by: watch.dueAt.toISOString() },
-      job: jobId === null ? null : await jobLedger(live.db, await jobById(live.db, jobId)),
+      job,
     },
     sessions: runtime.sessions.forAgent(live.tasks, row.id),
+    presence: presenceOf({
+      working,
+      run: runtime.presence.run(row.id),
+      job,
+      watch,
+      tasks: live.tasks,
+      standing: live.standings.get(row.id) ?? null,
+    }),
   };
 }
 

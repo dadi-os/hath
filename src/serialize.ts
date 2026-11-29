@@ -24,8 +24,8 @@ function parseLogEvent(value: string): LogEvent {
   throw new HathError(500, "internal_error", `invalid log event in database: ${value}`);
 }
 
-/** Agent row without ephemeral `running` / `sessions` (filled by routers). */
-export function toAgentRecord(row: AgentRow): Omit<AgentRecord, "running" | "sessions"> {
+/** Agent row without ephemeral `running` / `sessions` / `presence` (filled by routers). */
+export function toAgentRecord(row: AgentRow): Omit<AgentRecord, "running" | "sessions" | "presence"> {
   return {
     id: row.id,
     /** Display alias of the immutable kebab-case id (desktop / roster compat). */

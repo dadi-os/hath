@@ -4,7 +4,7 @@
  */
 
 import type { WakeCounts } from "../db/wakes.js";
-import type { MessageKind, WakeReasonKind } from "../types/domain.js";
+import type { AgentPresence, MessageKind, WakeReasonKind } from "../types/domain.js";
 import type { RuntimeLog } from "./engine.js";
 
 export type RuntimeEvent =
@@ -39,6 +39,8 @@ export type RuntimeEvent =
     }
   /** A wake ended; `outcome` is `waiting` (the agent watches a task or agent), `yielded`, or `failed`. */
   | { type: "wake_ended"; agent_id: string; wake_id: string; outcome: "waiting" | "yielded" | "failed"; at: string }
+  /** An agent's presence changed (see presence.ts); at most once a second per agent, only when it differs from the last sent. */
+  | { type: "agent_presence"; agent_id: string; presence: AgentPresence; at: string }
   /** A running wake did more; sent at most once a second per wake, with its current counts. */
   | { type: "wake_activity"; agent_id: string; wake_id: string; counts: WakeCounts }
   /** A router run began; `run_id` ties it to its `router_finished` or `router_failed`, and runs can overlap. */

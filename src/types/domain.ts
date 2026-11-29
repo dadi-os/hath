@@ -22,6 +22,46 @@ export type AgentSessions = {
   tasks: AgentSession[];
 };
 
+/**
+ * What an agent is doing, as Hath derives it with no model call (see runtime/presence.ts), so the
+ * clients show the same thing without re-deriving it from `running`, `sessions` and the thread.
+ */
+export type AgentPresence = {
+  /** working (its run holds the lock), stopped (its wake's job was stopped), waiting (it has a watch), else idle. */
+  state: "working" | "waiting" | "stopped" | "idle";
+  /** One short sentence from the step in flight or what it waits on; null when stopped, idle, or nothing is known. */
+  activity: string | null;
+  /** What it waits on, in the watch's order; empty unless waiting. */
+  waiting_on: PresenceTarget[];
+  /** What its newest message in Ankur's thread leaves open; independent of `state`. */
+  standing: PresenceStanding | null;
+  /** When it entered `state`: the run's start, the stop, the watch's start; null when idle. */
+  since: string | null;
+};
+
+/** One thing a waiting agent waits on: another agent, or a helper task with what Nas says of it now. */
+export type PresenceTarget =
+  | { kind: "agent"; agent_id: string }
+  | {
+      kind: "helper";
+      /** The task's address, such as `task/browser/3f2a`. */
+      task: string;
+      helper: "browser" | "terminal";
+      /** Null when Nas no longer lists the task. */
+      status: AgentSession["status"] | null;
+      /** The host of the page in front, for a browser; null when there is none. */
+      host: string | null;
+    };
+
+/** The agent's newest human-thread message, when it is its own and asks for input or says it is blocked. */
+export type PresenceStanding = {
+  status: "needs_input" | "blocked";
+  seq: number;
+  /** The message, clipped (see runtime/presence.ts STANDING_CHARS); `seq` opens it whole. */
+  content: string;
+  at: string;
+};
+
 /** What an agent is waiting on, and since when (see runtime/watches.ts). */
 export type AgentWaiting = {
   targets: string[];
@@ -73,6 +113,7 @@ export type AgentRecord = {
   running: { working: boolean; waiting_on: AgentWaiting | null; job: JobLedger | null };
   /** The browser and terminal tasks the agent has in Nas. */
   sessions: AgentSessions;
+  presence: AgentPresence;
   created_at: string;
   updated_at: string;
 };

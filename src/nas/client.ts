@@ -40,6 +40,8 @@ const taskSchema = z
     /** What the task holds open (a shell, a browser); absent when it holds none. */
     resource: z.string().optional(),
     state: z.string(),
+    /** The address of the page in front of a browser task; absent for terminals and while no page is in front. */
+    active_url: z.string().optional(),
     created_at: z.string(),
     last_activity: z.string(),
     last_report: reportSchema.nullish(),
