@@ -59,6 +59,11 @@ export type AgentRecord = {
   system_prompt: string;
   /** The agent's directory entry (see runtime/directory.ts); null until it sets one. */
   description: string | null;
+  /**
+   * The catalogue key of the icon an agent chose for it (see agent-icon.ts and `GET /icons`); null
+   * only for agents made before icons, until the backfill and the NOT NULL migration.
+   */
+  icon: string | null;
   parent_agent_id: string | null;
   active: boolean;
   /**

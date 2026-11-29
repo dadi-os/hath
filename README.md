@@ -15,7 +15,7 @@ Agent runtime for dadi. It owns agent identity, the threads, each agent's loop, 
 ```
 hath/
   src/
-    app.ts, config.ts, logging.ts, errors.ts, constants.ts
+    app.ts, config.ts, logging.ts, errors.ts, constants.ts, agent-icon.ts (the icon catalogue)
     db/           Drizzle, migrate, messages, agent logs
     dwar/         Dwar axios client
     yaad/         Yaad axios client
@@ -65,7 +65,7 @@ HTTP errors: `{ "error": { "type": "<code>", "message": "..." } }`. Shared codes
 
 ## Agents
 
-Every `agents` row is an agent. The router is not a row — it is `POST /router`. Agent primary keys are immutable lowercase kebab-case ids (`browser-manager`); there is no separate name column. API responses still expose `name` as an alias of `id` for desktop/roster compat. Root agents have `parent_agent_id` null: they are the router's children. Nested workers point at a real parent. `GET /agents` includes ephemeral `running` (whether the agent runs, what it waits on, the job its wake is on) and `sessions` (Nas browsers and terminals the agent recently drove). Spawn/list do not attach; worker tools that take `browser_id` or `terminal_id` do. Both maps die with the process.
+Every `agents` row is an agent. The router is not a row — it is `POST /router`. Agent primary keys are immutable lowercase kebab-case ids (`browser-manager`); there is no separate name column. API responses still expose `name` as an alias of `id` for desktop/roster compat. Every agent has an `icon`, a key of the fixed catalogue in `src/agent-icon.ts` (`GET /icons`), chosen by an agent and never by Ankur: its creator passes it to `spawn_agent` (required; a key outside the catalogue is a tool error naming every valid key), and the agent or its parent changes it with `modify_agent_prompt`. Clients map every key to their own glyphs. `icon` is null only on agents made before icons (see Agent icons below). Root agents have `parent_agent_id` null: they are the router's children. Nested workers point at a real parent. `GET /agents` includes ephemeral `running` (whether the agent runs, what it waits on, the job its wake is on) and `sessions` (Nas browsers and terminals the agent recently drove). Spawn/list do not attach; worker tools that take `browser_id` or `terminal_id` do. Both maps die with the process.
 
 ## Router
 
@@ -194,11 +194,11 @@ Hath keeps the reverse-RPC gateway for the apps (`DeviceGateway`): presence hear
 
 | tool | notes |
 | --- | --- |
-| `spawn_agent` | create a child (a root when the router calls it); makes an agent a manager |
+| `spawn_agent` | create a child (a root when the router calls it) with its required `icon`; makes an agent a manager |
 | `send_message` | `{to, content, status?}`; `to` is `"ankur"`, `"requester"` or an agent id; `status` is `done`, `blocked` or `needs_input` (see One send path) |
 | `manage_agent` | retire yourself or a direct child, or reactivate a retired direct child (immutable ids) |
-| `modify_agent_prompt` | exact-match `old_string` → `new_string` edits to your own or a direct child's prompt; all apply or none (times live in routines, not prompts, by convention only) |
-| `get_agent` | id, system prompt, parent and active flag for self or a direct child (any agent for the router) |
+| `modify_agent_prompt` | exact-match `old_string` → `new_string` edits to your own or a direct child's prompt, its `description` and its `icon`; all apply or none (times live in routines, not prompts, by convention only) |
+| `get_agent` | id, system prompt, icon, parent and active flag for self or a direct child (any agent for the router) |
 | `get_logs` | activity (`response` / `tool_result`) for self or a direct child (any named agent for the router, which never reads its own) |
 | `get_messages` | message history for self or a direct child, newest first: `with` (an agent id or `ankur`), `search`, `since`, `before`, `limit` (max 100), `next_before`; the router names the agent and alone may add utterances (`include_utterances`) |
 | `set_routine` | `{title, procedure, at: "HH:MM", days?: ["mon".."sun"]}`: set or change one of your own standing duties (upserts by title); no recipient field |
@@ -206,6 +206,12 @@ Hath keeps the reverse-RPC gateway for the apps (`DeviceGateway`): presence hear
 | `list_routines` | `{agent_id?}`: an agent's routines (yours by default; reading another's is free) |
 | `remind_me` | `{at, note}`: a one-shot later step of the current job; `at` is ISO 8601 with offset, in the future; fires into that same job |
 | `my_activity` | `{kind?, host?, since?, agent_id?}`: what an agent did, newest first, from hath's activity record |
+
+## Agent icons
+
+`src/agent-icon.ts` holds the catalogue (`AGENT_ICONS`, version `AGENT_ICON_CATALOGUE_VERSION`), served as `GET /icons` `{ version, icons }`. Keys are client-agnostic names (`graduation-cap`, `dollar`), only ever added, and a new key ships to Thaali and Khisso (whose tests cover every key) before it ships here with a version bump. The contract is `planner-ui-2026-11-15/agent-presence-contract.md` in the workspace.
+
+Migration `0033_agent_icon` adds `agents.icon`, nullable, so the agents made before icons keep working; every agent made since has one. `scripts/backfill-agent-icons.ts` lets each of them choose its own: one Dwar `/chat/complete` call per agent (`X-Dadi-Caller: hath/<id>`) reading its id, description, the icons its siblings use and its charter, forced to a `choose_icon` call over the catalogue. It is a dry run unless given `--apply`, writes only where `icon` is still null (idempotent; a rerun finishes what a failure left), runs one call at a time `--interval-ms` apart (default 1500), takes `--limit N`, and logs one JSON line per agent and a summary; it exits 1 when any agent failed. `--check` makes no calls and exits 1 while any agent has no icon. Run it on the box by hand (`npx tsx scripts/backfill-agent-icons.ts`, with `DATABASE_URL` and `TZ`): `--check`, a dry run, `--apply`, `--check`. A later release makes the column NOT NULL once `--check` passes; until then clients show initials for a null icon.
 
 ## Persistence
 
@@ -227,7 +233,8 @@ Migration `0031` made every agent one loop: `agent_logs` and `pending_async` los
 | `GET` | `/agents/:id/messages` | durable human-thread messages (`since_seq`, `limit`) |
 | `POST` | `/agents/:id/read` | `{ seq }`: Ankur has read the thread through `seq`; the mark only moves forward, `seq` past the newest message is `422`; returns `{ agent_id, read_seq, unread }` and emits SSE `thread_read` so every device clears it |
 | `GET` | `/events` | SSE live events; no replay. `schedules_changed` fires when a routine or reminder is created, ended, cancelled or fired, and names no schedule: clients refetch the lists they show; `sessions_changed` fires when a helper task is steered, reports, or Nas says its task list changed (the `sessions` on `GET /agents`); `wake_started {agent_id, wake_id, reason: {kind, ref}}` and `wake_ended {agent_id, wake_id, outcome}` (`waiting`, `yielded` or `failed`) bracket a wake, and `wake_activity {agent_id, wake_id, counts: {tool_calls, messages_sent, messages_received}}` reports a running wake's counts at most once a second |
-| `GET` | `/agents` | all agents + `running` (`working`: whether its run holds the lock; `waiting_on`; `job`: the ledger of the job its wake is on, or null) + `sessions` (Nas helper tasks) |
+| `GET` | `/icons` | `{ version, icons }`: the icon catalogue, in order (see Agent icons) |
+| `GET` | `/agents` | all agents (each with `icon`) + `running` (`working`: whether its run holds the lock; `waiting_on`; `job`: the ledger of the job its wake is on, or null) + `sessions` (Nas helper tasks) |
 | `GET` | `/agents/:id` | agent and children |
 | `POST` | `/agents/:id/stop` | Ankur's stop: ends the agent's run, halts its current job's helper tasks and marks the job `stopped` by `ankur`; returns `{ agent_id, ended_run, job, stopped_tasks, halt_failed }` |
 | `GET` | `/agents/:id/logs` | per-agent activity (`response` / `tool_result` rows; `event`, `limit`) |

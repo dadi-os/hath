@@ -54,6 +54,8 @@ export type RuntimeEvent =
       agent_id: string;
       parent_agent_id: string | null;
       name: string;
+      /** The icon its creator chose (see agent-icon.ts). */
+      icon: string;
       at: string;
     }
   | {
@@ -61,6 +63,8 @@ export type RuntimeEvent =
       agent_id: string;
       name: string;
       active: boolean;
+      /** Its icon after the change; null only for an agent made before icons that has none yet. */
+      icon: string | null;
       at: string;
     }
   | {

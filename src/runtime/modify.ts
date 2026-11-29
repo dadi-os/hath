@@ -11,6 +11,7 @@ import { z } from "zod";
 import { agents } from "../db/schema.js";
 import { HathError } from "../errors.js";
 import { agentIdSchema } from "../agent-id.js";
+import { AGENT_ICON_GUIDANCE, agentIconInputSchema, agentIconSchema } from "../agent-icon.js";
 import {
   fail,
   failWithoutAgentIdentity,
@@ -45,10 +46,11 @@ const modifyAgentPromptInput = z
       .min(1)
       .optional(),
     description: descriptionSchema.optional(),
+    icon: agentIconSchema.optional(),
   })
   .strict()
-  .refine((input) => input.edits !== undefined || input.description !== undefined, {
-    message: "pass edits, description, or both",
+  .refine((input) => input.edits !== undefined || input.description !== undefined || input.icon !== undefined, {
+    message: "pass edits, description, icon, or any of them together",
   });
 
 /** Retire the caller or a direct child, or reactivate a retired direct child. */
@@ -77,7 +79,7 @@ export const manageAgentTool: DwarTool = {
 export const modifyAgentPromptTool: DwarTool = {
   name: MODIFY_AGENT_PROMPT,
   description:
-    "Edit your own system prompt or a direct child's, and/or set its agent directory entry (description), which every agent sees in its system. Use it when your job itself changes — you are told to take on new responsibilities, organize differently, or stop doing something — so the change outlives this wake. Each edit replaces exactly one occurrence of old_string with new_string; edits apply in order, each against the prompt the previous one left. If any old_string matches zero or many times nothing is saved and the tool errors with the match count — widen or narrow old_string and retry. To add a section, anchor on nearby text and repeat it in new_string; to delete, pass an empty new_string. Read the current prompt with get_agent. The change takes effect from the agent's next wake; the wake in progress keeps its current prompt.",
+    "Edit your own system prompt or a direct child's, and/or set its agent directory entry (description), which every agent sees in its system, and/or its icon, which Ankur's apps show beside its name. Use it when your job itself changes — you are told to take on new responsibilities, organize differently, or stop doing something — so the change outlives this wake. Each edit replaces exactly one occurrence of old_string with new_string; edits apply in order, each against the prompt the previous one left. If any old_string matches zero or many times nothing is saved and the tool errors with the match count — widen or narrow old_string and retry. To add a section, anchor on nearby text and repeat it in new_string; to delete, pass an empty new_string. Read the current prompt with get_agent. The change takes effect from the agent's next wake; the wake in progress keeps its current prompt.",
   input_schema: {
     type: "object",
     additionalProperties: false,
@@ -104,6 +106,7 @@ export const modifyAgentPromptTool: DwarTool = {
         type: "string",
         description: `The agent's directory entry, replacing the old one. ${DESCRIPTION_TEMPLATE}`,
       },
+      icon: agentIconInputSchema(`The agent's icon, replacing the old one; change it only when the agent's domain changes. ${AGENT_ICON_GUIDANCE}`),
     },
     required: ["agent_id"],
   },
@@ -162,6 +165,7 @@ export async function runManageAgent(ctx: ToolContext, raw: unknown): Promise<To
     agent_id: target.id,
     name: target.id,
     active: !parsed.retired,
+    icon: target.icon,
     at: now.toISOString(),
   });
 
@@ -209,6 +213,7 @@ export async function runModifyAgentPrompt(
     .set({
       systemPrompt: newPrompt,
       ...(parsed.description !== undefined ? { description: parsed.description } : {}),
+      ...(parsed.icon !== undefined ? { icon: parsed.icon } : {}),
       updatedAt: now,
     })
     .where(eq(agents.id, target.id));
@@ -218,6 +223,7 @@ export async function runModifyAgentPrompt(
     agent_id: target.id,
     name: target.id,
     active: target.active,
+    icon: parsed.icon ?? target.icon,
     at: now.toISOString(),
   });
 
@@ -226,11 +232,13 @@ export async function runModifyAgentPrompt(
       agent_id: target.id,
       edits_applied: edits.length,
       ...(parsed.description !== undefined ? { description: parsed.description } : {}),
+      ...(parsed.icon !== undefined ? { icon: parsed.icon } : {}),
     },
     {
       old_system_prompt: oldPrompt,
       new_system_prompt: newPrompt,
       ...(parsed.description !== undefined ? { old_description: target.description, new_description: parsed.description } : {}),
+      ...(parsed.icon !== undefined ? { old_icon: target.icon, new_icon: parsed.icon } : {}),
     },
   );
 }

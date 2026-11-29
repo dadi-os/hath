@@ -232,6 +232,13 @@
       "when": 1793217600000,
       "tag": "0032_drop_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1793304000000,
+      "tag": "0033_agent_icon",
+      "breakpoints": true
     }
   ]
 }

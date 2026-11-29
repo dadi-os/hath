@@ -32,6 +32,7 @@ export function toAgentRecord(row: AgentRow): Omit<AgentRecord, "running" | "ses
     name: row.id,
     system_prompt: row.systemPrompt,
     description: row.description,
+    icon: row.icon,
     parent_agent_id: row.parentAgentId,
     active: row.active,
     created_at: row.createdAt.toISOString(),

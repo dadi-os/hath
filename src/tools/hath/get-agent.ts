@@ -11,7 +11,7 @@ const input = z.object({
 export const getAgent = defineTool({
   name: "get_agent",
   description:
-    "Read any agent: id, charter (system prompt), parent, whether it is retired.",
+    "Read any agent: id, charter (system prompt), icon, parent, whether it is retired.",
   input,
   inputSchema: {
     type: "object",
@@ -28,6 +28,7 @@ export const getAgent = defineTool({
     return ok({
       name: target.id,
       system_prompt: target.systemPrompt,
+      icon: target.icon,
       parent_agent_id: target.parentAgentId,
       retired: !target.active,
     });

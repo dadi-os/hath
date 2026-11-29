@@ -26,6 +26,11 @@ export const agents = pgTable(
     systemPrompt: text("system_prompt").notNull(),
     /** The agent's entry in the agent directory, in its template (see runtime/directory.ts); null until set. */
     description: text("description"),
+    /**
+     * The catalogue key of the agent's icon (see agent-icon.ts), chosen by an agent. Null only on
+     * agents made before icons, until the backfill gives each one and the column becomes NOT NULL.
+     */
+    icon: text("icon"),
     /** Deleting a parent deletes its whole subtree. */
     parentAgentId: text("parent_agent_id").references((): AnyPgColumn => agents.id, {
       onDelete: "cascade",

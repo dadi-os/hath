@@ -557,6 +557,8 @@ export async function insertAgent(
     name?: string;
     systemPrompt: string;
     parentAgentId?: string | null;
+    /** Null (the default) is an agent made before icons. */
+    icon?: string | null;
   },
 ): Promise<string> {
   const id = args.id ?? args.name;
@@ -572,6 +574,7 @@ export async function insertAgent(
     id,
     systemPrompt: args.systemPrompt,
     parentAgentId: args.parentAgentId ?? null,
+    icon: args.icon ?? null,
     active: true,
   });
   return id;
