@@ -41,6 +41,11 @@ export type RuntimeEvent =
   | { type: "wake_ended"; agent_id: string; wake_id: string; outcome: "waiting" | "yielded" | "failed"; at: string }
   /** An agent's presence changed (see presence.ts); at most once a second per agent, only when it differs from the last sent. */
   | { type: "agent_presence"; agent_id: string; presence: AgentPresence; at: string }
+  /**
+   * A working agent's model call is thinking: `text` is the tail of the call's summarized thinking so
+   * far (see presence-feed.ts ThoughtFeed); `step` counts the wake's model calls from 1. At most once a second per agent.
+   */
+  | { type: "agent_thought"; agent_id: string; wake_id: string; step: number; text: string; at: string }
   /** A running wake did more; sent at most once a second per wake, with its current counts. */
   | { type: "wake_activity"; agent_id: string; wake_id: string; counts: WakeCounts }
   /** A router run began; `run_id` ties it to its `router_finished` or `router_failed`, and runs can overlap. */

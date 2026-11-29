@@ -52,7 +52,7 @@ import { createScheduler, type Scheduler } from "./scheduler.js";
 import { sendPickups } from "./pickups.js";
 import { WakeActivity } from "./wake-activity.js";
 import { presenceOf, PresenceTracker, standingsOf, THINKING, toolActivity } from "./presence.js";
-import { PresenceFeed } from "./presence-feed.js";
+import { PresenceFeed, ThoughtFeed } from "./presence-feed.js";
 import { jobById } from "./jobs.js";
 import { jobLedger } from "./ledger.js";
 import type { AgentPresence } from "../types/domain.js";
@@ -88,6 +88,8 @@ export type Runtime = {
   presence: PresenceTracker;
   /** Coalesced `agent_presence` events (see presence-feed.ts). */
   presenceFeed: PresenceFeed;
+  /** Throttled `agent_thought` events from each model call's streamed thinking (see presence-feed.ts). */
+  thoughts: ThoughtFeed;
   /** The id of the agent's current wake, or null when it has none. */
   wakeOf: (agentId: string) => string | null;
   /** The job the agent's current wake is on, or null when it has no wake or none is on a job. */
@@ -140,6 +142,7 @@ export function createRuntime(opts: {
   const presence = new PresenceTracker();
   const presenceFeed = new PresenceFeed(events, loadPresence, opts.log);
   presenceFeed.start();
+  const thoughts = new ThoughtFeed(events);
   /** Per agent, the newest transcript seq its last finished wake covered (see settleJobs). */
   const settledThrough = new Map<string, number>();
   let pending = 0;
@@ -237,6 +240,7 @@ export function createRuntime(opts: {
   async function finishWake(agentId: string, wake: Wake): Promise<void> {
     await wake.recorded;
     wakeActivity.stop(wake.id);
+    thoughts.wakeEnded(wake.id);
     await endWake(opts.db, wake.id, new Date(), wake.error);
     const outcome = wake.error !== null ? "failed" : (await watchOf(opts.db, agentId)) !== undefined ? "waiting" : "yielded";
     events.emit({ type: "wake_ended", agent_id: agentId, wake_id: wake.id, outcome, at: new Date().toISOString() });
@@ -327,6 +331,7 @@ export function createRuntime(opts: {
     wakeActivity,
     presence,
     presenceFeed,
+    thoughts,
     wakeOf,
     wakeJobOf,
     stop,
@@ -611,7 +616,9 @@ export function createRuntime(opts: {
       ...agentStepDeps(agentId),
       call: (request: DwarChatRequest, signal?: AbortSignal) => {
         noteActivity(agentId, THINKING);
-        return opts.dwar.agent(request, `hath/${agentId}`, signal);
+        const step = thoughts.stepStarted(agentId, wakes.get(agentId).id);
+        const hooks = { onThinking: (delta: string) => thoughts.thinking(step, delta), onRetry: () => thoughts.retried(step) };
+        return opts.dwar.agent(request, `hath/${agentId}`, signal, hooks).finally(() => thoughts.stepEnded(step));
       },
       interrupts,
       woke: () => clearWatch(opts.db, agentId),

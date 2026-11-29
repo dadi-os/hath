@@ -94,3 +94,115 @@ export class PresenceFeed {
     }
   }
 }
+
+/** How often one agent may emit `agent_thought`. */
+export const THOUGHT_INTERVAL_MS = 1000;
+
+/** The most characters of thinking one `agent_thought` carries: the tail of the step's so far. */
+export const THOUGHT_CHARS = 280;
+
+/**
+ * thoughtTail is the last {@link THOUGHT_CHARS} characters of `thinking` on one line, cut at a word
+ * boundary with a leading `…` when anything before it is left out; null when there is no text yet.
+ */
+export function thoughtTail(thinking: string): string | null {
+  const line = thinking.replace(/\s+/g, " ").trim();
+  if (line === "") {
+    return null;
+  }
+  if (line.length <= THOUGHT_CHARS) {
+    return line;
+  }
+  const tail = line.slice(-(THOUGHT_CHARS - 1));
+  const space = tail.indexOf(" ");
+  return `…${space >= 0 && space < 40 ? tail.slice(space + 1) : tail}`;
+}
+
+/** One agent's model call in flight, as its thoughts go out; the handle its hooks report through. */
+export type ThoughtStep = { agentId: string; wakeId: string; step: number; thinking: string; timer: NodeJS.Timeout | undefined };
+
+/**
+ * ThoughtFeed sends `agent_thought` events while an agent's model call streams its summarized
+ * thinking: at most one per agent per interval, leading and trailing, so the newest text goes out,
+ * each carrying the tail of the step's thinking so far (see thoughtTail). `step` counts the wake's
+ * model calls from 1. Nothing is stored: the step's thinking is written whole with its response row,
+ * as before. A call that ends drops its pending event, so a finished step never sends a late thought;
+ * a retried attempt starts its text again.
+ */
+export class ThoughtFeed {
+  private readonly steps = new Map<string, ThoughtStep>();
+  private readonly lastSent = new Map<string, number>();
+  private readonly wakeSteps = new Map<string, number>();
+
+  constructor(
+    private readonly events: EventBus,
+    private readonly intervalMs = THOUGHT_INTERVAL_MS,
+  ) {}
+
+  /**
+   * stepStarted begins `agentId`'s next model call in wake `wakeId` and returns its handle; a call
+   * still settling (one a preempt cancelled) no longer counts. Every other method acts only while
+   * its handle is the agent's current call.
+   */
+  stepStarted(agentId: string, wakeId: string): ThoughtStep {
+    const previous = this.steps.get(agentId);
+    if (previous !== undefined) {
+      this.stepEnded(previous);
+    }
+    const number = (this.wakeSteps.get(wakeId) ?? 0) + 1;
+    this.wakeSteps.set(wakeId, number);
+    const step: ThoughtStep = { agentId, wakeId, step: number, thinking: "", timer: undefined };
+    this.steps.set(agentId, step);
+    return step;
+  }
+
+  /** thinking adds a delta of the call's summarized thinking and schedules an event. */
+  thinking(step: ThoughtStep, delta: string): void {
+    if (this.steps.get(step.agentId) !== step) {
+      return;
+    }
+    step.thinking += delta;
+    if (step.timer !== undefined) {
+      return;
+    }
+    const wait = Math.max(0, (this.lastSent.get(step.agentId) ?? -Infinity) + this.intervalMs - Date.now());
+    step.timer = setTimeout(() => {
+      step.timer = undefined;
+      this.emit(step);
+    }, wait);
+    step.timer.unref();
+  }
+
+  /** retried voids what the failed attempt streamed: the call's text starts again. */
+  retried(step: ThoughtStep): void {
+    step.thinking = "";
+  }
+
+  /** stepEnded drops the call and its pending event. */
+  stepEnded(step: ThoughtStep): void {
+    if (step.timer !== undefined) {
+      clearTimeout(step.timer);
+      step.timer = undefined;
+    }
+    if (this.steps.get(step.agentId) === step) {
+      this.steps.delete(step.agentId);
+    }
+  }
+
+  /** wakeEnded forgets a wake's step count. */
+  wakeEnded(wakeId: string): void {
+    this.wakeSteps.delete(wakeId);
+  }
+
+  private emit(step: ThoughtStep): void {
+    if (this.steps.get(step.agentId) !== step) {
+      return;
+    }
+    const text = thoughtTail(step.thinking);
+    if (text === null) {
+      return;
+    }
+    this.lastSent.set(step.agentId, Date.now());
+    this.events.emit({ type: "agent_thought", agent_id: step.agentId, wake_id: step.wakeId, step: step.step, text, at: new Date().toISOString() });
+  }
+}

@@ -1,9 +1,12 @@
-/** HTTP client for Dwar chat (the agent loop and one-shot complete) and image describe. */
+/**
+ * HTTP client for Dwar chat (the agent loop, streamed, and one-shot complete) and image describe.
+ * An agent step streams from `/chat/agent/stream` so its summarized thinking can be shown while it
+ * runs; the step's result is the stream's final `message`, the same body `/chat/agent` returns.
+ */
 
 import axios, { type AxiosInstance } from "axios";
 import { z } from "zod";
 import type { Config } from "../config.js";
-import { DWAR_BASE_URL } from "../constants.js";
 import { HathError } from "../errors.js";
 import type { DwarChatRequest, DwarChatResponse, DwarUsage } from "../types/domain.js";
 
@@ -57,13 +60,21 @@ export type DwarDescribeImageResponse = {
   usage: DwarUsage;
 };
 
+/** What a streamed agent step reports while it runs. */
+export type DwarStreamHooks = {
+  /** A piece of the step's summarized thinking, in order. */
+  onThinking: (delta: string) => void;
+  /** The call is being made again after a failed attempt: what that attempt streamed is void. */
+  onRetry: () => void;
+};
+
 /**
- * Dwar surface used by Hath: the agent loop's chat, promptless complete, and image captioning.
- * `caller` is sent as X-Dadi-Caller (`hath/<agent id>`, `hath/router`, …) so Dwar's
+ * Dwar surface used by Hath: the agent loop's chat (streamed), promptless complete, and image
+ * captioning. `caller` is sent as X-Dadi-Caller (`hath/<agent id>`, `hath/router`, …) so Dwar's
  * inference log attributes each call's tokens to whoever spent them.
  */
 export type DwarClient = {
-  agent: (request: DwarChatRequest, caller: string, signal?: AbortSignal) => Promise<DwarChatResponse>;
+  agent: (request: DwarChatRequest, caller: string, signal?: AbortSignal, hooks?: DwarStreamHooks) => Promise<DwarChatResponse>;
   complete: (request: DwarChatRequest, caller: string) => Promise<DwarChatResponse>;
   describeImage: (
     request: DwarDescribeImageRequest,
@@ -110,10 +121,57 @@ const webFetchResponseSchema = z.object({
 });
 export type DwarWebFetchResponse = z.infer<typeof webFetchResponseSchema>;
 
-/** Build a retrying axios client pointed at `DWAR_BASE_URL`. */
+/**
+ * DwarStreamError is a streamed call that failed: `retryable` as the plain call's failure would be
+ * (no answer, a dropped stream, or a status of 500 and up), with the error type Hath reports.
+ */
+class DwarStreamError extends Error {
+  constructor(
+    readonly retryable: boolean,
+    readonly type: "dwar" | "upstream_unreachable",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** One Server-Sent Event of a Dwar chat stream. */
+type StreamEvent = { name: string; data: string };
+
+/** sseEvents yields the events of an SSE body as they arrive; comment lines are skipped. */
+async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of body) {
+    buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
+    let end = buffer.indexOf("\n\n");
+    while (end >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let name = "message";
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) {
+          name = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          data.push(line.slice(5).replace(/^ /, ""));
+        }
+      }
+      if (data.length > 0) {
+        yield { name, data: data.join("\n") };
+      }
+      end = buffer.indexOf("\n\n");
+    }
+  }
+}
+
+const streamErrorSchema = z.object({ error: z.object({ type: z.string(), message: z.string() }), status: z.number() });
+const thinkingDeltaSchema = z.object({ index: z.number(), text: z.string() });
+
+/** Build a retrying axios client pointed at Dwar (`config.env.dwarBaseUrl`). */
 export function createDwarClient(config: Config): DwarClient {
   const http: AxiosInstance = axios.create({
-    baseURL: DWAR_BASE_URL,
+    baseURL: config.env.dwarBaseUrl,
     timeout: config.dwar.timeout_ms,
     headers: { "content-type": "application/json" },
   });
@@ -132,6 +190,97 @@ export function createDwarClient(config: Config): DwarClient {
       throw new HathError(502, "dwar", "Dwar chat response is malformed");
     }
     return parsed.data;
+  }
+
+  /**
+   * streamChat makes one streamed chat call: thinking deltas go to `hooks`, and the result is the
+   * stream's `message`. A stream that ends without one is a failed call, retried under the plain
+   * call's policy (`withRetry`): no answer, a drop, or a status of 500 and up is retried; anything
+   * else, or a malformed event, is a `502 dwar` error. Nothing a failed attempt streamed is kept.
+   * `signal` aborts the call (never retried); `[dwar].timeout_ms` caps each attempt.
+   */
+  async function streamChat(
+    path: string,
+    request: DwarChatRequest,
+    caller: string,
+    signal: AbortSignal | undefined,
+    hooks: DwarStreamHooks | undefined,
+  ): Promise<DwarChatResponse> {
+    let attempt = 0;
+    return (await withRetry(config, async () => {
+      if (attempt++ > 0) {
+        hooks?.onRetry();
+      }
+      return attemptStream(path, request, caller, signal, hooks);
+    })) as DwarChatResponse;
+  }
+
+  async function attemptStream(
+    path: string,
+    request: DwarChatRequest,
+    caller: string,
+    signal: AbortSignal | undefined,
+    hooks: DwarStreamHooks | undefined,
+  ): Promise<DwarChatResponse> {
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(config.dwar.timeout_ms);
+    const aborts = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
+    const failed = (err: unknown, during: string): Error => {
+      if (signal?.aborted === true) {
+        return signal.reason instanceof Error ? signal.reason : new Error("the Dwar call was cancelled");
+      }
+      const detail = err instanceof Error ? err.message : String(err);
+      return new DwarStreamError(true, "upstream_unreachable", `Dwar ${during} failed: ${detail}`);
+    };
+    let response: Response;
+    try {
+      response = await fetch(`${config.env.dwarBaseUrl}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "text/event-stream", "x-dadi-caller": caller },
+        body: JSON.stringify(request),
+        signal: aborts,
+      });
+    } catch (err) {
+      throw failed(err, "request");
+    }
+    if (!response.ok || response.body === null) {
+      const body: unknown = await response.json().catch(() => null);
+      throw new DwarStreamError(response.status >= 500, "dwar", dwarMessage(body));
+    }
+    try {
+      for await (const event of sseEvents(response.body)) {
+        if (event.name === "thinking") {
+          const delta = thinkingDeltaSchema.safeParse(JSON.parse(event.data));
+          if (delta.success) {
+            hooks?.onThinking(delta.data.text);
+          }
+        } else if (event.name === "message") {
+          const parsed = chatResponseSchema.safeParse(JSON.parse(event.data));
+          if (!parsed.success) {
+            throw new HathError(502, "dwar", "Dwar chat response is malformed");
+          }
+          return parsed.data;
+        } else if (event.name === "error") {
+          const error = streamErrorSchema.safeParse(JSON.parse(event.data));
+          if (!error.success) {
+            throw new HathError(502, "dwar", "Dwar chat stream error is malformed");
+          }
+          throw new DwarStreamError(error.data.status >= 500, "dwar", error.data.error.message);
+        }
+      }
+    } catch (err) {
+      if (err instanceof HathError || err instanceof DwarStreamError) {
+        throw err;
+      }
+      if (err instanceof SyntaxError) {
+        throw new HathError(502, "dwar", "Dwar chat stream is malformed");
+      }
+      throw failed(err, "stream");
+    }
+    if (signal?.aborted === true) {
+      throw failed(null, "stream");
+    }
+    throw new DwarStreamError(true, "dwar", "Dwar chat stream ended without a message");
   }
 
   async function describeImage(
@@ -168,7 +317,7 @@ export function createDwarClient(config: Config): DwarClient {
   return {
     webSearch: (request, caller) => postWeb("/web/search", request, caller, webSearchResponseSchema),
     webFetch: (request, caller) => postWeb("/web/fetch", request, caller, webFetchResponseSchema),
-    agent: (request, caller, signal) => postChat("/chat/agent", request, caller, signal),
+    agent: (request, caller, signal, hooks) => streamChat("/chat/agent/stream", request, caller, signal, hooks),
     complete: (request, caller) => postChat("/chat/complete", request, caller),
     describeImage,
   };
@@ -196,6 +345,9 @@ async function withRetry(config: Config, fn: () => Promise<unknown>): Promise<un
 }
 
 function isRetryable(err: unknown): boolean {
+  if (err instanceof DwarStreamError) {
+    return err.retryable;
+  }
   if (axios.isCancel(err)) {
     return false;
   }
@@ -211,6 +363,9 @@ function isRetryable(err: unknown): boolean {
 function mapDwarError(err: unknown): HathError {
   if (err instanceof HathError) {
     return err;
+  }
+  if (err instanceof DwarStreamError) {
+    return new HathError(502, err.type, err.type === "upstream_unreachable" ? "Dwar is unreachable" : err.message);
   }
   if (axios.isAxiosError(err)) {
     if (!err.response) {

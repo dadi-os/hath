@@ -130,3 +130,47 @@ test("a running agent is working with its step in flight, and agent_presence fol
   assert.equal((await presences(app))["busy-reader"]?.state, "idle");
   await app.close();
 });
+
+test("a step's streamed thinking goes out as agent_thought, and the response row is written whole as before", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  await insertAgent(handle.db, { id: "thinker", systemPrompt: "thinks", icon: "brain" });
+  let wakeId: string | null = null;
+  const { app, runtime } = await appWith(
+    mockDwar({
+      agent: async (_request, _signal, hooks) => {
+        wakeId = runtime.wakeOf("thinker");
+        hooks?.onThinking("**Checking the syllabus**\n\n");
+        hooks?.onThinking("The exam is on Friday.");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return {
+          provider: "anthropic",
+          content: [
+            { type: "thinking", thinking: "**Checking the syllabus**\n\nThe exam is on Friday.", signature: "sig" },
+            { type: "tool_use", id: "y1", name: "yield", input: {} },
+          ],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+        };
+      },
+    }),
+  );
+  const thoughts: Extract<RuntimeEvent, { type: "agent_thought" }>[] = [];
+  runtime.events.subscribe((event) => {
+    if (event.type === "agent_thought") {
+      thoughts.push(event);
+    }
+  });
+
+  runtime.enqueue("thinker", "test");
+  await runtime.waitUntilIdle();
+
+  assert.ok(wakeId !== null);
+  assert.deepEqual(
+    thoughts.map((event) => [event.agent_id, event.wake_id, event.step, event.text]),
+    [["thinker", wakeId, 1, "**Checking the syllabus** The exam is on Friday."]],
+    "deltas that arrive together go out as one thought on one line",
+  );
+  const logs = (await app.inject({ method: "GET", url: "/agents/thinker/logs?event=response" })).json() as { logs: { payload: { content: unknown[] } }[] };
+  assert.deepEqual(logs.logs[0]?.payload.content[0], { type: "thinking", thinking: "**Checking the syllabus**\n\nThe exam is on Friday.", signature: "sig" });
+  await app.close();
+});

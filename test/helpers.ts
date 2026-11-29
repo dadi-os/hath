@@ -5,7 +5,7 @@ import { loadConfig } from "../src/config.js";
 import { createDb, type Db, type Sql } from "../src/db/client.js";
 import { agents } from "../src/db/schema.js";
 import type { DwarChatRequest, DwarChatResponse, HelperLogEntry } from "../src/types/domain.js";
-import type { DwarClient, DwarDescribeImageResponse } from "../src/dwar/client.js";
+import type { DwarClient, DwarDescribeImageResponse, DwarStreamHooks } from "../src/dwar/client.js";
 import { Interrupts } from "../src/runtime/interrupts.js";
 import type { WakeLimits } from "../src/runtime/wake.js";
 import type {
@@ -98,6 +98,7 @@ export function mockDwar(opts: {
   agent?: (
     request: DwarChatRequest,
     signal?: AbortSignal,
+    hooks?: DwarStreamHooks,
   ) => DwarChatResponse | Promise<DwarChatResponse>;
   complete?: (
     request: DwarChatRequest,
@@ -125,10 +126,10 @@ export function mockDwar(opts: {
     agentCalls,
     completeCalls,
     describeCalls,
-    async agent(request, _caller, signal) {
+    async agent(request, _caller, signal, hooks) {
       agentCalls.push(request);
       if (opts.agent) {
-        return opts.agent(request, signal);
+        return opts.agent(request, signal, hooks);
       }
       return yieldTurn("agent-yield");
     },
