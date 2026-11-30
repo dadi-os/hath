@@ -59,7 +59,7 @@ test("an agent changes its own or a direct child's icon with modify_agent_prompt
   await insertAgent(handle.db, { id: "mod-parent", systemPrompt: "p", icon: "briefcase" });
   await insertAgent(handle.db, { id: "mod-child", systemPrompt: "c", parentAgentId: "mod-parent" });
   await insertAgent(handle.db, { id: "mod-stranger", systemPrompt: "s", icon: "star" });
-  const { runtime } = await appWith();
+  const { app, runtime } = await appWith();
   const seen: RuntimeEvent[] = [];
   runtime.events.subscribe((event) => {
     seen.push(event);
@@ -91,6 +91,7 @@ test("an agent changes its own or a direct child's icon with modify_agent_prompt
 
   const read = await executeTool(runtime.toolContext("mod-child"), { type: "tool_use", id: "g", name: "get_agent", input: { agent_id: "mod-child" } });
   assert.equal(JSON.parse(read.content).icon, "book");
+  await app.close();
 });
 
 test("the icon backfill: a dry run writes nothing, --apply fills only null icons, failures are skipped and a rerun finishes", async () => {
