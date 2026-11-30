@@ -177,7 +177,7 @@ export async function runStep(
     results.push({
       type: "tool_result",
       tool_use_id: call.id,
-      content: result.content,
+      content: result.modelContent ?? result.content,
       is_error: result.isError,
     });
     if (result.state !== undefined) {

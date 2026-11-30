@@ -8,11 +8,11 @@ import { isUtf8 } from "node:buffer";
 import { extname } from "node:path";
 import { z } from "zod";
 import { HathError } from "../../errors.js";
-import { DESCRIBABLE_IMAGE_TYPES, pdfTextPath } from "../../runtime/files.js";
+import { pdfTextPath } from "../../runtime/files.js";
 import { nasToolCall } from "../nas/call.js";
 import { fail, ok, type ToolContext, type ToolExecResult } from "../shared.js";
 import { defineTool } from "../types.js";
-import { FIND_FILES, READ_FILE } from "../../types/domain.js";
+import { FIND_FILES, READ_FILE, type DwarImageMediaType } from "../../types/domain.js";
 
 /** Largest file read_file opens: bigger ones are searched with find_files, or worked on in a terminal task. */
 const READ_MAX_BYTES = 10 * 1024 * 1024;
@@ -29,8 +29,8 @@ const MATCH_LINE_CHARS = 300;
 const FIND_MAX_PATHS = 200;
 const FIND_MAX_MATCHES = 100;
 
-/** Image media types by extension, for the files read_file describes. */
-const IMAGE_TYPES: Record<string, string> = {
+/** Image media types by extension, for the files read_file shows the agent directly. */
+const IMAGE_TYPES: Record<string, DwarImageMediaType> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -52,7 +52,7 @@ const readInput = z
 /** Open a file on the box. */
 export const readFile = defineTool({
   name: READ_FILE,
-  description: `Read a file on the box by its absolute path: text, a PDF as text, or an image as a description. It opens everything that is a file here: files you find, files helpers wrote, files a message links (box:///path is the path) and a tool result that was too large for the prompt (its receipt shows the path). Returns ${DEFAULT_PAGE_CHARS} characters from offset (or limit, up to ${MAX_PAGE_CHARS}), the file's total length and next_offset while more remains. With pattern (a case-insensitive regular expression) it returns instead the matching lines with their line numbers. Read what you need, not the whole file. Files over 10 MB and binary files other than PDFs and images are refused; find searches inside large text files. To change a file use edit_file or write_file.`,
+  description: `Read a file on the box by its absolute path: text, a PDF as text, or an image, which is shown to you directly to look at. It opens everything that is a file here: files you find, files helpers wrote, files a message links (box:///path is the path) and a tool result that was too large for the prompt (its receipt shows the path). Text and PDFs return ${DEFAULT_PAGE_CHARS} characters from offset (or limit, up to ${MAX_PAGE_CHARS}), the file's total length and next_offset while more remains. With pattern (a case-insensitive regular expression) it returns instead the matching lines with their line numbers. Read what you need, not the whole file. Files over 10 MB and binary files other than PDFs and images are refused; find searches inside large text files. To change a file use edit_file or write_file.`,
   input: readInput,
   inputSchema: {
     type: "object",
@@ -83,12 +83,8 @@ async function readSource(ctx: ToolContext, input: z.infer<typeof readInput>): P
   const bytes = Buffer.from(file.data, "base64");
   const extension = extname(input.path).toLowerCase();
   const imageType = IMAGE_TYPES[extension];
-  if (imageType !== undefined && DESCRIBABLE_IMAGE_TYPES.has(imageType)) {
-    const { description } = await ctx.dwar.describeImage(
-      { image: { media_type: imageType, data: file.data } },
-      "hath/read_file",
-    );
-    return ok({ path: input.path, kind: "image", description: description.trim() }, { path: input.path });
+  if (imageType !== undefined) {
+    return imageResult(input.path, imageType, file.data, bytes.length);
   }
   let text: string;
   if (extension === ".pdf" || bytes.subarray(0, 5).toString("latin1") === "%PDF-") {
@@ -99,6 +95,25 @@ async function readSource(ctx: ToolContext, input: z.infer<typeof readInput>): P
     throw new HathError(415, "binary_file", `${input.path} is not text, a PDF or an image; send passes a file like that on by path`);
   }
   return page(input, text);
+}
+
+/**
+ * imageResult is an image read: the model gets a line naming the file and the image itself,
+ * while the stored result is a receipt without the bytes. A newer read of the same path
+ * replaces this one in the wake (state `image:<path>`, see runtime/wake.ts).
+ */
+function imageResult(path: string, mediaType: DwarImageMediaType, data: string, size: number): ToolExecResult {
+  const kb = `${Math.max(1, Math.round(size / 1000))} KB`;
+  return {
+    content: `[image: ${path}, ${mediaType}, ${size >= 1_000_000 ? `${(size / 1_000_000).toFixed(1)} MB` : kb}]`,
+    modelContent: [
+      { type: "text", text: `image: ${path} (${mediaType}, ${kb})` },
+      { type: "image", media_type: mediaType, data },
+    ],
+    isError: false,
+    audit: { path, kind: "image" },
+    state: `image:${path}`,
+  };
 }
 
 /** page returns the part of `text` the caller asked for. */

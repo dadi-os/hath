@@ -8,8 +8,9 @@ import type {
 } from "../src/types/domain.js";
 import { TranscriptStore } from "../src/runtime/transcript.js";
 import { IMPLICIT_WAIT_MINUTES, runAgentLoop } from "../src/runtime/loop.js";
-import type { StepDeps } from "../src/runtime/step.js";
-import { CAPPED_TURN, CLEARED_PREFIX, CONTINUE_TURN, OVERSIZED_PREFIX, SUPERSEDED_RESULT, TRIMMED_TURN, Wake, WakeStore } from "../src/runtime/wake.js";
+import { runStep, stepRequest, syncWake, type StepDeps } from "../src/runtime/step.js";
+import { CAPPED_TURN, CLEARED_PREFIX, CONTINUE_TURN, IMAGE_TOKEN_ESTIMATE, OVERSIZED_PREFIX, SUPERSEDED_RESULT, TRIMMED_TURN, WAKE_IMAGES_KEPT, Wake, WakeStore } from "../src/runtime/wake.js";
+import { resultText } from "../src/runtime/record.js";
 import { roomyWakeLimits, loopHooks } from "./helpers.js";
 
 const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -64,7 +65,7 @@ function toolResults(messages: DwarMessage[]): string[] {
     }
     for (const block of message.content) {
       if (block.type === "tool_result") {
-        out.push(block.content);
+        out.push(resultText(block.content));
       }
     }
   }
@@ -828,4 +829,114 @@ test("several ingest_memory calls in one turn make one request, and every call g
   const results = requests.at(-1)!.messages.flatMap((message) => (typeof message.content === "string" ? [] : message.content.filter((block) => block.type === "tool_result")));
   assert.deepEqual(results.map((block) => (block.type === "tool_result" ? block.tool_use_id : "")), ["i1", "i2", "r"]);
   assert.match(JSON.stringify(results[1]), /stored_with/);
+});
+
+const BIG_IMAGE = "A".repeat(1_000_000);
+
+function readImage(wake: Wake, id: string, path: string): void {
+  wake.push(
+    { message: { role: "assistant", content: [{ type: "tool_use", id, name: "read_file", input: { path } }] } },
+    {
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            is_error: false,
+            content: [
+              { type: "text", text: `image: ${path} (image/png, 750 KB)` },
+              { type: "image", media_type: "image/png", data: BIG_IMAGE },
+            ],
+          },
+        ],
+      },
+      states: { [id]: `image:${path}` },
+    },
+  );
+}
+
+function shownImages(wake: Wake): string[] {
+  return wake.view().flatMap((message) =>
+    typeof message.content === "string"
+      ? []
+      : message.content.flatMap((block) =>
+          block.type === "tool_result" ? (typeof block.content === "string" ? [block.content] : ["image"]) : [],
+        ),
+  );
+}
+
+function startedWake(limits = roomyWakeLimits): Wake {
+  const wake = new Wake(limits);
+  wake.begin("sys", [ASK], 1);
+  return wake;
+}
+
+test("only the newest images stay in a wake's view; older ones read as receipts", () => {
+  const wake = startedWake();
+  for (let i = 0; i <= WAKE_IMAGES_KEPT; i += 1) {
+    readImage(wake, `r${i}`, `/box/shot-${i}.png`);
+  }
+  assert.deepEqual(shownImages(wake), ["[image: /box/shot-0.png cleared from view; read_file reopens it]", "image", "image", "image"]);
+});
+
+test("a newer read of the same image path replaces the older read first, so the other images stay", () => {
+  const wake = startedWake();
+  readImage(wake, "r0", "/box/a.png");
+  readImage(wake, "r1", "/box/a.png");
+  readImage(wake, "r2", "/box/b.png");
+  readImage(wake, "r3", "/box/c.png");
+  assert.deepEqual(shownImages(wake), ["[image: /box/a.png cleared from view; read_file reopens it]", "image", "image", "image"]);
+});
+
+test("an image weighs the fixed estimate in the character budget, not its base64 length", () => {
+  const limits = { ...roomyWakeLimits, toolResultsMaxChars: 10_000, toolResultsKeptChars: 4_000 };
+  const wake = startedWake(limits);
+  readImage(wake, "r0", "/box/0.png");
+  readImage(wake, "r1", "/box/1.png");
+  assert.deepEqual(shownImages(wake), ["image", "image"], "two images, 1 MB of base64 each, are under the budget");
+  readImage(wake, "r2", "/box/2.png");
+  assert.deepEqual(shownImages(wake), [
+    "[image: /box/0.png cleared from view; read_file reopens it]",
+    "[image: /box/1.png cleared from view; read_file reopens it]",
+    "image",
+  ]);
+});
+
+test("an image weighs IMAGE_TOKEN_ESTIMATE tokens against the prompt ceiling", () => {
+  const wake = startedWake({ ...roomyWakeLimits, promptCeilingTokens: IMAGE_TOKEN_ESTIMATE + 400, promptTrimTokens: 100 });
+  const trimmed = () => wake.view().some((message) => typeof message.content === "string" && message.content.startsWith(TRIMMED_TURN));
+  readImage(wake, "r0", "/box/0.png");
+  wake.fit([]);
+  assert.equal(trimmed(), false, "one image fits");
+  readImage(wake, "r1", "/box/1.png");
+  wake.fit([]);
+  assert.equal(trimmed(), true, "two images pass the ceiling and the oldest step is trimmed");
+  assert.equal(shownImages(wake).length, 1);
+});
+
+test("an image result goes to the model whole and is logged as its receipt, never as bytes", async () => {
+  const wake = new Wake(roomyWakeLimits);
+  const logged: string[] = [];
+  const deps: StepDeps = {
+    ...stepDeps(wake, () => turn("anthropic", []), []),
+    executeTool: async () => ({
+      content: "[image: /box/a.png, image/png, 1.2 MB]",
+      modelContent: [
+        { type: "text", text: "image: /box/a.png (image/png, 1200 KB)" },
+        { type: "image", media_type: "image/png", data: BIG_IMAGE },
+      ],
+      isError: false,
+      audit: {},
+    }),
+    logToolResult: async (_call, result) => {
+      logged.push(JSON.stringify({ content: result.content, ...result.audit }));
+    },
+  };
+  syncWake(deps, await deps.assemble());
+  stepRequest(deps, await deps.assemble());
+  await runStep(deps, turn("anthropic", [{ type: "tool_use", id: "r0", name: "read_file", input: { path: "/box/a.png" } }]), () => false);
+  assert.ok(logged.every((row) => !row.includes(BIG_IMAGE)));
+  assert.match(logged[0]!, /\[image: \/box\/a\.png, image\/png, 1\.2 MB\]/);
+  assert.ok(JSON.stringify(wake.view()).includes(BIG_IMAGE), "the model's view holds the image");
 });

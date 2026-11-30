@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agents } from "../db/schema.js";
 import { HathError } from "../errors.js";
-import type { WakeOrigin } from "../types/domain.js";
+import type { DwarImageBlock, DwarTextBlock, WakeOrigin } from "../types/domain.js";
 import type { WakeActivity } from "../runtime/wake-activity.js";
 import type { EventBus } from "../runtime/events.js";
 import type { RunLocks } from "../runtime/locks.js";
@@ -19,7 +19,13 @@ import type { FileStore } from "../runtime/files.js";
 import type { ToolDebounce } from "../runtime/tool-debounce.js";
 
 export type ToolExecResult = {
+  /** The result as text: what the log, the wake views and events store. Never holds image bytes. */
   content: string;
+  /**
+   * What the model reads when it differs from `content`: text and images (a tool the model
+   * looks at). It goes to Dwar and stays in the wake's memory only; `content` is what is stored.
+   */
+  modelContent?: Array<DwarTextBlock | DwarImageBlock>;
   isError: boolean;
   /** Extra fields merged into the durable tool_result log row. */
   audit: Record<string, unknown>;

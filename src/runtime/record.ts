@@ -67,7 +67,12 @@ const READ_INPUT_CHARS = 120;
  * The outcome of one call: its result, marked when it failed. `chars` is the result's
  * full length when `content` holds only its opening (hydration reads a prefix).
  */
-export type ActionResult = Pick<DwarToolResultBlock, "content" | "is_error"> & { chars?: number };
+export type ActionResult = { content: string; is_error: boolean; chars?: number };
+
+/** resultText is the text of a tool result's content: a string as it is, a list as its text blocks (images left out). */
+export function resultText(content: DwarToolResultBlock["content"]): string {
+  return typeof content === "string" ? content : content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+}
 
 /**
  * stepActions is one model turn as a record shows it: the turn's text, then each call
@@ -128,7 +133,7 @@ export function formatActions(turns: DwarMessage[], filesDir: string): string | 
     if (turn.role === "user" && typeof turn.content !== "string") {
       for (const block of turn.content) {
         if (block.type === "tool_result") {
-          results.set(block.tool_use_id, block);
+          results.set(block.tool_use_id, { content: resultText(block.content), is_error: block.is_error });
         }
       }
     }

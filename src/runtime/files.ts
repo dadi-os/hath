@@ -14,9 +14,6 @@ export type FileStore = {
   dir: string;
 };
 
-/** Mirrors Dwar `image.describe.allowed_media_types`. */
-export const DESCRIBABLE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-
 /** safeName is `filename` as one path component: no separators or control characters. */
 export function safeName(filename: string): string {
   const cleaned = [...filename]

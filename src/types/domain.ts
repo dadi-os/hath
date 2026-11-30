@@ -202,10 +202,22 @@ export type DwarToolUseBlock = {
   thought_signature?: string | null | undefined;
 };
 
+/** Media types Dwar accepts for an image block. */
+export type DwarImageMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+
+/** An image in a user message or a tool result; Dwar validates it (at most 10 MiB) and shrinks it to the provider's limits. */
+export type DwarImageBlock = {
+  type: "image";
+  media_type: DwarImageMediaType;
+  /** Base64 of the original bytes. */
+  data: string;
+};
+
 export type DwarToolResultBlock = {
   type: "tool_result";
   tool_use_id: string;
-  content: string;
+  /** Text, or text and images (what read_file returns for an image). */
+  content: string | Array<DwarTextBlock | DwarImageBlock>;
   is_error: boolean;
 };
 
@@ -215,7 +227,7 @@ export type DwarResponseBlock =
   | DwarRedactedThinkingBlock
   | DwarToolUseBlock;
 
-export type DwarContentBlock = DwarResponseBlock | DwarToolResultBlock;
+export type DwarContentBlock = DwarResponseBlock | DwarToolResultBlock | DwarImageBlock;
 
 export type DwarMessage = {
   role: "user" | "assistant";

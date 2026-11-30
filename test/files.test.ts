@@ -34,18 +34,33 @@ test("read_file with a pattern returns the matching lines with their numbers", a
   assert.equal(bad.isError, true);
 });
 
-test("read_file describes an image with Dwar and refuses other binary files", async () => {
+test("read_file returns an image to the agent as an image block, stores a receipt, and refuses other binary files", async () => {
   const { nas, dwar, ctx } = setup();
-  put(nas, "/home/shot.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]));
-  const image = JSON.parse((await readFile.handler(ctx, { path: "/home/shot.png" })).content);
-  assert.equal(image.kind, "image");
-  assert.equal(image.description, "mock image description");
-  assert.equal(dwar.describeCalls[0]?.image.media_type, "image/png");
+  const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);
+  put(nas, "/home/shot.png", bytes);
+  const image = await readFile.handler(ctx, { path: "/home/shot.png" });
+  assert.equal(image.isError, false);
+  assert.equal(image.content, "[image: /home/shot.png, image/png, 1 KB]");
+  assert.equal(image.state, "image:/home/shot.png");
+  assert.deepEqual(image.modelContent, [
+    { type: "text", text: "image: /home/shot.png (image/png, 1 KB)" },
+    { type: "image", media_type: "image/png", data: bytes.toString("base64") },
+  ]);
+  assert.ok(!image.content.includes(bytes.toString("base64")) && !JSON.stringify(image.audit).includes(bytes.toString("base64")));
+  assert.equal(dwar.agentCalls.length + dwar.completeCalls.length, 0, "no model call is made to read an image");
 
   put(nas, "/home/blob.bin", Buffer.from([0, 255, 0, 1]));
   const binary = await readFile.handler(ctx, { path: "/home/blob.bin" });
   assert.equal(binary.isError, true);
   assert.match(binary.content, /^binary_file: /);
+});
+
+test("read_file refuses an image over the Nas cap as it refuses any file", async () => {
+  const { nas, ctx } = setup();
+  put(nas, "/home/huge.png", Buffer.alloc(10 * 1024 * 1024 + 1));
+  const result = await readFile.handler(ctx, { path: "/home/huge.png" });
+  assert.equal(result.isError, true);
+  assert.equal(result.modelContent, undefined);
 });
 
 test("read_file turns a PDF into text once with pdftotext and reads the cached text after", async () => {

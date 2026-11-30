@@ -1,5 +1,5 @@
 /**
- * HTTP client for Dwar chat (the agent loop, streamed, and one-shot complete) and image describe.
+ * HTTP client for Dwar chat (the agent loop, streamed, and one-shot complete), web search and fetch.
  * Every chat call goes to `/chat/complete`: an agent step streams from `/chat/complete/stream` with
  * the agent doctrine (`prompts/agent.md`) as a cached system block (see agentBody), at Dwar's configured effort,
  * so its summarized thinking can be shown while it runs; the step's result is the stream's final
@@ -11,7 +11,7 @@ import { z } from "zod";
 import type { Config } from "../config.js";
 import { loadPrompt } from "../prompts.js";
 import { HathError } from "../errors.js";
-import type { DwarChatRequest, DwarChatResponse, DwarUsage } from "../types/domain.js";
+import type { DwarChatRequest, DwarChatResponse } from "../types/domain.js";
 
 const chatBlockSchema = z.discriminatedUnion("type", [
   z.object({
@@ -48,21 +48,6 @@ const chatResponseSchema = z.object({
   usage: usageSchema,
 });
 
-const describeResponseSchema = z.object({
-  description: z.string().min(1),
-  usage: usageSchema,
-});
-
-export type DwarDescribeImageRequest = {
-  image: { media_type: string; data: string };
-  prompt?: string;
-};
-
-export type DwarDescribeImageResponse = {
-  description: string;
-  usage: DwarUsage;
-};
-
 /** What a streamed agent step reports while it runs. */
 export type DwarStreamHooks = {
   /** A piece of the step's summarized thinking, in order. */
@@ -72,17 +57,13 @@ export type DwarStreamHooks = {
 };
 
 /**
- * Dwar surface used by Hath: the agent loop's chat (streamed), promptless complete, and image
- * captioning. `caller` is sent as X-Dadi-Caller (`hath/<agent id>`, `hath/router`, …) so Dwar's
+ * Dwar surface used by Hath: the agent loop's chat (streamed, images included in user turns and tool
+ * results) and promptless complete, plus web search and fetch. `caller` is sent as X-Dadi-Caller (`hath/<agent id>`, `hath/router`, …) so Dwar's
  * inference log attributes each call's tokens to whoever spent them.
  */
 export type DwarClient = {
   agent: (request: DwarChatRequest, caller: string, signal?: AbortSignal, hooks?: DwarStreamHooks) => Promise<DwarChatResponse>;
   complete: (request: DwarChatRequest, caller: string) => Promise<DwarChatResponse>;
-  describeImage: (
-    request: DwarDescribeImageRequest,
-    caller: string,
-  ) => Promise<DwarDescribeImageResponse>;
   webSearch: (request: DwarWebSearchRequest, caller: string) => Promise<DwarWebSearchResponse>;
   webFetch: (request: DwarWebFetchRequest, caller: string) => Promise<DwarWebFetchResponse>;
 };
@@ -308,26 +289,6 @@ export function createDwarClient(config: Config): DwarClient {
     throw new DwarStreamError(true, "dwar", "Dwar chat stream ended without a message");
   }
 
-  async function describeImage(
-    request: DwarDescribeImageRequest,
-    caller: string,
-  ): Promise<DwarDescribeImageResponse> {
-    const body: Record<string, unknown> = { image: request.image };
-    if (request.prompt !== undefined) {
-      body.prompt = request.prompt;
-    }
-    const data = await withRetry(config, () =>
-      http
-        .post("/image/describe", body, { headers: { "x-dadi-caller": caller } })
-        .then((res) => res.data),
-    );
-    const parsed = describeResponseSchema.safeParse(data);
-    if (!parsed.success) {
-      throw new HathError(502, "dwar", "Dwar image describe response is malformed");
-    }
-    return parsed.data;
-  }
-
   async function postWeb<T>(path: string, body: unknown, caller: string, schema: z.ZodType<T>): Promise<T> {
     const data = await withRetry(config, () =>
       http.post(path, body, { headers: { "x-dadi-caller": caller } }).then((res) => res.data),
@@ -345,7 +306,6 @@ export function createDwarClient(config: Config): DwarClient {
     agent: (request, caller, signal, hooks) =>
       streamChat("/chat/complete/stream", agentBody(request, loadPrompt(config.serviceRoot, "agent.md")), caller, signal, hooks),
     complete: (request, caller) => postChat("/chat/complete", request, caller),
-    describeImage,
   };
 }
 

@@ -28,9 +28,12 @@
 
 import { randomUUID } from "node:crypto";
 import { HathError } from "../errors.js";
-import { YIELD, type DwarMessage, type DwarTool, type DwarToolUseBlock, type DwarUsage } from "../types/domain.js";
+import { YIELD, type DwarMessage, type DwarTool, type DwarToolResultBlock, type DwarToolUseBlock, type DwarUsage } from "../types/domain.js";
 import { resultPath, savesResult } from "./files.js";
-import { formatActions } from "./record.js";
+import { formatActions, resultText } from "./record.js";
+
+/** What a tool result holds: text, or text and images. */
+type ResultContent = DwarToolResultBlock["content"];
 
 /**
  * User turn recorded after a model turn with no tool call that was not taken as the answer
@@ -135,6 +138,31 @@ export const PROSE_CHARS_PER_TOKEN = 2.3;
  */
 export const DATA_CHARS_PER_TOKEN = 1.7;
 
+/**
+ * Tokens an image in a tool result is counted at, whatever its size: Dwar shrinks every image
+ * to the provider's limits, so its cost is about fixed, and its base64 length says nothing.
+ */
+export const IMAGE_TOKEN_ESTIMATE = 1600;
+
+/** An image's weight in the character budgets (see KEEP_WHOLE_CHARS, WakeLimits), at the prose rate. */
+const IMAGE_CHARS = Math.round(IMAGE_TOKEN_ESTIMATE * PROSE_CHARS_PER_TOKEN);
+
+/**
+ * How many images a wake shows at once: the newest. Older ones read as a receipt (see
+ * Wake.imageReceipt) at the jump the newest image causes, so the cached prefix holds between jumps.
+ */
+export const WAKE_IMAGES_KEPT = 3;
+
+/** imageCount is how many images `content` holds. */
+function imageCount(content: ResultContent): number {
+  return typeof content === "string" ? 0 : content.filter((block) => block.type === "image").length;
+}
+
+/** resultSize is `content`'s length in the character budgets: its text, and each image at IMAGE_CHARS. */
+function resultSize(content: ResultContent): number {
+  return resultText(content).length + imageCount(content) * IMAGE_CHARS;
+}
+
 /** How much tool output a wake shows in full before it clears older results. */
 export type WakeLimits = {
   /** Clearing starts when the tool results still shown in full pass this many characters. */
@@ -201,6 +229,10 @@ export class Wake {
   private readonly pendingSuperseded = new Set<string>();
   /** tool_use_ids whose results were dropped because their step alone passed a prompt ceiling. */
   private readonly oversized = new Set<string>();
+  /** The path each image result was read from, by tool_use_id, for its receipt. */
+  private readonly imagePaths = new Map<string, string>();
+  /** tool_use_ids whose images left the view because newer images filled WAKE_IMAGES_KEPT. */
+  private readonly imagesCleared = new Set<string>();
   /** Turns before this index are out of view, behind TRIMMED_TURN. */
   private trimmedThrough = 0;
   /** Model turns before this index show without their thinking. */
@@ -279,6 +311,8 @@ export class Wake {
         for (const block of turn.message.content) {
           if (block.type === "tool_use") {
             this.calls.set(block.id, { name: block.name, input: block.input });
+          } else if (block.type === "tool_result" && imageCount(block.content) > 0) {
+            this.imagePaths.set(block.tool_use_id, this.pathOf(block.tool_use_id));
           }
         }
       }
@@ -286,6 +320,69 @@ export class Wake {
       this.supersede(this.turns.length - 1, turn.states ?? {});
     }
     this.clearOldResults();
+    this.clearOldImages();
+  }
+
+  /** pathOf is the path the call behind an image result was given. */
+  private pathOf(toolUseId: string): string {
+    const input = this.calls.get(toolUseId)?.input as { path?: unknown } | undefined;
+    if (typeof input?.path !== "string") {
+      throw new Error(`image result ${toolUseId} is not from a call with a path`);
+    }
+    return input.path;
+  }
+
+  /**
+   * liveImages is, oldest first, the results in view that still show their images (each with
+   * its count), the ones a cut, a newer read or an earlier clear has not replaced.
+   */
+  private liveImages(): { id: string; count: number }[] {
+    const live: { id: string; count: number }[] = [];
+    for (let i = Math.max(this.clearedThrough, this.trimmedThrough); i < this.turns.length; i += 1) {
+      const message = this.turns[i]!.message;
+      if (typeof message.content === "string") {
+        continue;
+      }
+      for (const block of message.content) {
+        if (block.type === "tool_result" && imageCount(block.content) > 0 && this.imageShown(block.tool_use_id)) {
+          live.push({ id: block.tool_use_id, count: imageCount(block.content) });
+        }
+      }
+    }
+    return live;
+  }
+
+  /** imageShown is true until a clear or a newer read replaces the image result `toolUseId`. */
+  private imageShown(toolUseId: string): boolean {
+    return !this.imagesCleared.has(toolUseId) && !this.superseded.has(toolUseId);
+  }
+
+  /**
+   * clearOldImages replaces the oldest image results with receipts once more than
+   * WAKE_IMAGES_KEPT images are shown, together with the older reads a newer read of the same
+   * path replaced; the newest result always keeps its images.
+   */
+  private clearOldImages(): void {
+    let live = this.liveImages();
+    let total = live.reduce((sum, result) => sum + result.count, 0);
+    if (total <= WAKE_IMAGES_KEPT) {
+      return;
+    }
+    this.applySuperseded();
+    live = this.liveImages();
+    total = live.reduce((sum, result) => sum + result.count, 0);
+    for (const result of live.slice(0, -1)) {
+      if (total <= WAKE_IMAGES_KEPT) {
+        break;
+      }
+      this.imagesCleared.add(result.id);
+      total -= result.count;
+    }
+  }
+
+  /** imageReceipt is what an image result reads as once its image has left the view. */
+  private imageReceipt(toolUseId: string): string {
+    return `[image: ${this.imagePaths.get(toolUseId)} cleared from view; read_file reopens it]`;
   }
 
   /**
@@ -487,7 +584,7 @@ export class Wake {
         continue;
       }
       for (const block of message.content) {
-        if (block.type !== "tool_result") {
+        if (block.type !== "tool_result" || typeof block.content !== "string") {
           continue;
         }
         const note = receipt(OVERSIZED_PREFIX, block.tool_use_id, this.calls.get(block.tool_use_id), block.content, this.limits.filesDir);
@@ -522,7 +619,13 @@ export class Wake {
   }
 
   /** clearedNote is what a result behind the clearing cut reads as: its receipt, or itself when short. */
-  private clearedNote(toolUseId: string, content: string): string | null {
+  private clearedNote(toolUseId: string, content: ResultContent): string | null {
+    if (imageCount(content) > 0) {
+      return this.imageReceipt(toolUseId);
+    }
+    if (typeof content !== "string") {
+      throw new Error(`tool result ${toolUseId} holds a list without an image`);
+    }
     if (this.superseded.has(toolUseId)) {
       return SUPERSEDED_RESULT;
     }
@@ -530,7 +633,13 @@ export class Wake {
   }
 
   /** resultNote is what a live tool result reads as instead of its content, or null to show it whole. */
-  private resultNote(toolUseId: string, content: string): string | null {
+  private resultNote(toolUseId: string, content: ResultContent): string | null {
+    if (imageCount(content) > 0) {
+      return this.imageShown(toolUseId) ? null : this.imageReceipt(toolUseId);
+    }
+    if (typeof content !== "string") {
+      throw new Error(`tool result ${toolUseId} holds a list without an image`);
+    }
     if (this.oversized.has(toolUseId)) {
       return receipt(OVERSIZED_PREFIX, toolUseId, this.calls.get(toolUseId), content, this.limits.filesDir);
     }
@@ -566,7 +675,8 @@ export class Wake {
     let total = 0;
     for (const block of message.content) {
       if (block.type === "tool_result") {
-        total += (this.resultNote(block.tool_use_id, block.content) ?? block.content).length;
+        const note = this.resultNote(block.tool_use_id, block.content);
+        total += note === null ? resultSize(block.content) : note.length;
       }
     }
     return total;
@@ -615,7 +725,7 @@ export class Wake {
  */
 function replaceResults(
   message: DwarMessage,
-  note: (toolUseId: string, content: string) => string | null,
+  note: (toolUseId: string, content: ResultContent) => string | null,
 ): DwarMessage {
   if (
     typeof message.content === "string" ||
@@ -666,6 +776,7 @@ function messageTokens(message: DwarMessage): number {
   }
   let prose = 0;
   let data = 0;
+  let images = 0;
   for (const block of message.content) {
     if (block.type === "text") {
       prose += block.text.length;
@@ -674,10 +785,11 @@ function messageTokens(message: DwarMessage): number {
     } else if (block.type === "tool_use") {
       data += JSON.stringify(block.input).length;
     } else if (block.type === "tool_result") {
-      data += block.content.length;
+      data += resultText(block.content).length;
+      images += imageCount(block.content);
     }
   }
-  return Math.ceil(prose / PROSE_CHARS_PER_TOKEN) + Math.ceil(data / DATA_CHARS_PER_TOKEN);
+  return Math.ceil(prose / PROSE_CHARS_PER_TOKEN) + Math.ceil(data / DATA_CHARS_PER_TOKEN) + images * IMAGE_TOKEN_ESTIMATE;
 }
 
 /**

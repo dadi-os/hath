@@ -6,7 +6,7 @@ import { createDb, type Db, type Sql } from "../src/db/client.js";
 import { agents } from "../src/db/schema.js";
 import type { AgentIcon } from "../src/agent-icon.js";
 import type { DwarChatRequest, DwarChatResponse, HelperLogEntry } from "../src/types/domain.js";
-import type { DwarClient, DwarDescribeImageResponse, DwarStreamHooks } from "../src/dwar/client.js";
+import type { DwarClient, DwarStreamHooks } from "../src/dwar/client.js";
 import { Interrupts } from "../src/runtime/interrupts.js";
 import type { WakeLimits } from "../src/runtime/wake.js";
 import type {
@@ -104,29 +104,15 @@ export function mockDwar(opts: {
   complete?: (
     request: DwarChatRequest,
   ) => DwarChatResponse | Promise<DwarChatResponse>;
-  describeImage?: (request: {
-    image: { media_type: string; data: string };
-    prompt?: string;
-  }) =>
-    DwarDescribeImageResponse | Promise<DwarDescribeImageResponse>;
 }): DwarClient & {
   agentCalls: DwarChatRequest[];
   completeCalls: DwarChatRequest[];
-  describeCalls: Array<{
-    image: { media_type: string; data: string };
-    prompt?: string;
-  }>;
 } {
   const agentCalls: DwarChatRequest[] = [];
   const completeCalls: DwarChatRequest[] = [];
-  const describeCalls: Array<{
-    image: { media_type: string; data: string };
-    prompt?: string;
-  }> = [];
   return {
     agentCalls,
     completeCalls,
-    describeCalls,
     async agent(request, _caller, signal, hooks) {
       agentCalls.push(request);
       if (opts.agent) {
@@ -140,16 +126,6 @@ export function mockDwar(opts: {
         return opts.complete(request);
       }
       return yieldTurn("complete-yield");
-    },
-    async describeImage(request) {
-      describeCalls.push(request);
-      if (opts.describeImage) {
-        return opts.describeImage(request);
-      }
-      return {
-        description: "mock image description",
-        usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-      };
     },
     async webSearch() {
       throw new Error("mockDwar.webSearch is not stubbed");
