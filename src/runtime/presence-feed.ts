@@ -98,49 +98,36 @@ export class PresenceFeed {
 /** How often one agent may emit `agent_thought`. */
 export const THOUGHT_INTERVAL_MS = 1000;
 
-/** The most characters of thinking one `agent_thought` carries: the head of the step's so far. */
+/** The most characters of thinking one `agent_thought` carries: the tail of the step's so far. */
 export const THOUGHT_CHARS = 280;
 
 /**
- * thoughtHead is the start of `thinking` on one line: all of it while it fits in
- * {@link THOUGHT_CHARS}, else its first words up to that cap (cut at the last space inside it, or
- * hard at the cap for a single longer word), with no ellipsis added; clients truncate it to their
- * own line. `capped` is true once the cap is reached: the head can no longer change. Null when
- * there is no text yet.
+ * thoughtTail is the last {@link THOUGHT_CHARS} characters of `thinking` on one line, cut at a word
+ * boundary with a leading `…` when anything before it is left out; null when there is no text yet.
  */
-export function thoughtHead(thinking: string): { text: string; capped: boolean } | null {
+export function thoughtTail(thinking: string): string | null {
   const line = thinking.replace(/\s+/g, " ").trim();
   if (line === "") {
     return null;
   }
   if (line.length <= THOUGHT_CHARS) {
-    return { text: line, capped: false };
+    return line;
   }
-  const space = line.lastIndexOf(" ", THOUGHT_CHARS);
-  return { text: space > 0 ? line.slice(0, space) : line.slice(0, THOUGHT_CHARS), capped: true };
+  const tail = line.slice(-(THOUGHT_CHARS - 1));
+  const space = tail.indexOf(" ");
+  return `…${space >= 0 && space < 40 ? tail.slice(space + 1) : tail}`;
 }
 
 /** One agent's model call in flight, as its thoughts go out; the handle its hooks report through. */
-export type ThoughtStep = {
-  agentId: string;
-  wakeId: string;
-  step: number;
-  thinking: string;
-  timer: NodeJS.Timeout | undefined;
-  /** The text last sent for this step, so an unchanged head is not sent again. */
-  sent: string | undefined;
-  /** The head reached its cap: nothing more of this attempt's thinking is kept or sent. */
-  capped: boolean;
-};
+export type ThoughtStep = { agentId: string; wakeId: string; step: number; thinking: string; timer: NodeJS.Timeout | undefined };
 
 /**
  * ThoughtFeed sends `agent_thought` events while an agent's model call streams its summarized
- * thinking: each carries the head of the step's thinking so far (see thoughtHead), so its visible
- * start never slides; at most one per agent per interval, leading and trailing, and only when the
- * head changed, so once it reaches its cap the step sends nothing more. `step` counts the wake's model
- * calls from 1, and each step starts a new head. Nothing is stored: the step's thinking is written
- * whole with its response row, as before. A call that ends drops its pending event, so a finished
- * step never sends a late thought; a retried attempt starts its head again.
+ * thinking: at most one per agent per interval, leading and trailing, so the newest text goes out,
+ * each carrying the tail of the step's thinking so far (see thoughtTail). `step` counts the wake's
+ * model calls from 1. Nothing is stored: the step's thinking is written whole with its response row,
+ * as before. A call that ends drops its pending event, so a finished step never sends a late thought;
+ * a retried attempt starts its text again.
  */
 export class ThoughtFeed {
   private readonly steps = new Map<string, ThoughtStep>();
@@ -164,14 +151,14 @@ export class ThoughtFeed {
     }
     const number = (this.wakeSteps.get(wakeId) ?? 0) + 1;
     this.wakeSteps.set(wakeId, number);
-    const step: ThoughtStep = { agentId, wakeId, step: number, thinking: "", timer: undefined, sent: undefined, capped: false };
+    const step: ThoughtStep = { agentId, wakeId, step: number, thinking: "", timer: undefined };
     this.steps.set(agentId, step);
     return step;
   }
 
   /** thinking adds a delta of the call's summarized thinking and schedules an event. */
   thinking(step: ThoughtStep, delta: string): void {
-    if (this.steps.get(step.agentId) !== step || step.capped) {
+    if (this.steps.get(step.agentId) !== step) {
       return;
     }
     step.thinking += delta;
@@ -189,7 +176,6 @@ export class ThoughtFeed {
   /** retried voids what the failed attempt streamed: the call's text starts again. */
   retried(step: ThoughtStep): void {
     step.thinking = "";
-    step.capped = false;
   }
 
   /** stepEnded drops the call and its pending event. */
@@ -212,16 +198,10 @@ export class ThoughtFeed {
     if (this.steps.get(step.agentId) !== step) {
       return;
     }
-    const head = thoughtHead(step.thinking);
-    if (head === null) {
+    const text = thoughtTail(step.thinking);
+    if (text === null) {
       return;
     }
-    step.capped = head.capped;
-    if (head.text === step.sent) {
-      return;
-    }
-    const text = head.text;
-    step.sent = text;
     this.lastSent.set(step.agentId, Date.now());
     this.events.emit({ type: "agent_thought", agent_id: step.agentId, wake_id: step.wakeId, step: step.step, text, at: new Date().toISOString() });
   }
