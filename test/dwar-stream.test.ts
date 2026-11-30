@@ -3,7 +3,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { Config } from "../src/config.js";
-import { createDwarClient } from "../src/dwar/client.js";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { agentBody, createDwarClient } from "../src/dwar/client.js";
 import { HathError } from "../src/errors.js";
 import type { DwarChatRequest } from "../src/types/domain.js";
 
@@ -36,8 +38,10 @@ after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
+const serviceRoot = fileURLToPath(new URL("..", import.meta.url));
+
 function client() {
-  const config = { env: { dwarBaseUrl: baseUrl }, dwar: { timeout_ms: 2000, retry_attempts: 3, backoff_ms: [1, 1, 1] } } as unknown as Config;
+  const config = { serviceRoot, env: { dwarBaseUrl: baseUrl }, dwar: { timeout_ms: 2000, retry_attempts: 3, backoff_ms: [1, 1, 1] } } as unknown as Config;
   return createDwarClient(config);
 }
 
@@ -80,7 +84,7 @@ function hooks() {
   };
 }
 
-test("an agent step streams from /chat/agent/stream: thinking goes to the hook, the result is the final message", async () => {
+test("an agent step streams from /chat/complete/stream with the agent doctrine as its last cached system block and no effort field", async () => {
   seen.length = 0;
   const whole = sse("thinking", { index: 0, text: "Reading the " }) + sse("thinking", { index: 0, text: "page first." }) + sse("text", { index: 1, text: "x" });
   handlers = [streams(": ping\n\n", whole.slice(0, 17), whole.slice(17), sse("tool_use", { index: 1, id: "tu_1", name: "web_fetch" }), sse("message", message))];
@@ -91,9 +95,17 @@ test("an agent step streams from /chat/agent/stream: thinking goes to the hook, 
   assert.deepEqual(response, message);
   assert.deepEqual(watch.thinking, ["Reading the ", "page first."]);
   assert.equal(watch.retries(), 0);
-  assert.equal(seen[0]?.path, "/chat/agent/stream");
+  assert.equal(seen[0]?.path, "/chat/complete/stream");
   assert.equal(seen[0]?.caller, "hath/finance-specialist");
-  assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), request);
+  const doctrine = readFileSync(new URL("../prompts/agent.md", import.meta.url), "utf8").trim();
+  assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), {
+    ...request,
+    system: [
+      { type: "text", text: "s" },
+      { type: "text", text: doctrine, cache: true },
+    ],
+  });
+  assert.deepEqual(agentBody(request, doctrine), JSON.parse(seen[0]?.body ?? ""));
 });
 
 test("a dropped stream, a 5xx and a 5xx error event are retried; what the failed attempt streamed is voided", async () => {
@@ -155,8 +167,20 @@ test("an abort cancels the stream and is not retried", async () => {
   assert.equal(seen.length, 1);
 });
 
+test("the router's plain call still sends its system as one string to /chat/complete", async () => {
+  seen.length = 0;
+  handlers = [
+    (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(message));
+    },
+  ];
+  assert.deepEqual(await client().complete(request, "hath/router"), message);
+  assert.equal(seen[0]?.path, "/chat/complete");
+  assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), request);
+});
+
 test("an unreachable Dwar is retried and then upstream_unreachable", async () => {
-  const config = { env: { dwarBaseUrl: "http://127.0.0.1:1" }, dwar: { timeout_ms: 2000, retry_attempts: 2, backoff_ms: [1] } } as unknown as Config;
+  const config = { serviceRoot, env: { dwarBaseUrl: "http://127.0.0.1:1" }, dwar: { timeout_ms: 2000, retry_attempts: 2, backoff_ms: [1] } } as unknown as Config;
   const watch = hooks();
   await assert.rejects(createDwarClient(config).agent(request, "hath/a", undefined, watch.hooks), (err: unknown) => err instanceof HathError && err.type === "upstream_unreachable");
   assert.equal(watch.retries(), 1);

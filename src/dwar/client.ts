@@ -1,12 +1,15 @@
 /**
  * HTTP client for Dwar chat (the agent loop, streamed, and one-shot complete) and image describe.
- * An agent step streams from `/chat/agent/stream` so its summarized thinking can be shown while it
- * runs; the step's result is the stream's final `message`, the same body `/chat/agent` returns.
+ * Every chat call goes to `/chat/complete`: an agent step streams from `/chat/complete/stream` with
+ * the agent doctrine (`prompts/agent.md`) as a cached system block (see agentBody), at Dwar's configured effort,
+ * so its summarized thinking can be shown while it runs; the step's result is the stream's final
+ * `message`, the same body the plain route returns.
  */
 
 import axios, { type AxiosInstance } from "axios";
 import { z } from "zod";
 import type { Config } from "../config.js";
+import { loadPrompt } from "../prompts.js";
 import { HathError } from "../errors.js";
 import type { DwarChatRequest, DwarChatResponse, DwarUsage } from "../types/domain.js";
 
@@ -168,6 +171,28 @@ async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Stre
 const streamErrorSchema = z.object({ error: z.object({ type: z.string(), message: z.string() }), status: z.number() });
 const thinkingDeltaSchema = z.object({ index: z.number(), text: z.string() });
 
+/** One block of a system sent as a list: `cache` ends a prefix resent unchanged (Dwar keeps a one-hour entry there). */
+export type DwarSystemBlock = { type: "text"; text: string; cache?: boolean };
+
+/** The body of a Dwar chat call: the step's request, with its system as blocks. Effort is Dwar's (its config), never the caller's. */
+export type DwarChatBody = Omit<DwarChatRequest, "system"> & { system: string | DwarSystemBlock[] };
+
+/**
+ * agentBody is the body of an agent step: the step's system (`prompts/system.md`, charter, lineage,
+ * directory) then the agent doctrine as the last, cached block. At Dwar's configured effort (xhigh) it is what Dwar's
+ * deprecated `/chat/agent` built from the same system with its `agent.txt` (now `prompts/agent.md`),
+ * block for block and cache mark for cache mark, so the request Anthropic gets is unchanged.
+ */
+export function agentBody(request: DwarChatRequest, doctrine: string): DwarChatBody {
+  return {
+    ...request,
+    system: [
+      { type: "text", text: request.system },
+      { type: "text", text: doctrine, cache: true },
+    ],
+  };
+}
+
 /** Build a retrying axios client pointed at Dwar (`config.env.dwarBaseUrl`). */
 export function createDwarClient(config: Config): DwarClient {
   const http: AxiosInstance = axios.create({
@@ -201,7 +226,7 @@ export function createDwarClient(config: Config): DwarClient {
    */
   async function streamChat(
     path: string,
-    request: DwarChatRequest,
+    request: DwarChatBody,
     caller: string,
     signal: AbortSignal | undefined,
     hooks: DwarStreamHooks | undefined,
@@ -217,7 +242,7 @@ export function createDwarClient(config: Config): DwarClient {
 
   async function attemptStream(
     path: string,
-    request: DwarChatRequest,
+    request: DwarChatBody,
     caller: string,
     signal: AbortSignal | undefined,
     hooks: DwarStreamHooks | undefined,
@@ -317,7 +342,8 @@ export function createDwarClient(config: Config): DwarClient {
   return {
     webSearch: (request, caller) => postWeb("/web/search", request, caller, webSearchResponseSchema),
     webFetch: (request, caller) => postWeb("/web/fetch", request, caller, webFetchResponseSchema),
-    agent: (request, caller, signal, hooks) => streamChat("/chat/agent/stream", request, caller, signal, hooks),
+    agent: (request, caller, signal, hooks) =>
+      streamChat("/chat/complete/stream", agentBody(request, loadPrompt(config.serviceRoot, "agent.md")), caller, signal, hooks),
     complete: (request, caller) => postChat("/chat/complete", request, caller),
     describeImage,
   };

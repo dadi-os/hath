@@ -1,5 +1,3 @@
-import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { formatISO } from "date-fns";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client.js";
@@ -12,29 +10,12 @@ import { DATA_CHARS_PER_TOKEN, PROSE_CHARS_PER_TOKEN, type WakeTurn } from "./wa
 import { OPEN_STATES } from "./jobs.js";
 import { agentTools, routerTools, WORKER_ID } from "./tool-set.js";
 import { continuedTurns } from "./continuation.js";
-
-const promptCache = new Map<string, { mtimeMs: number; text: string }>();
-
-/** loadPrompt reads `prompts/<name>` under the service root, re-reading only when the file changes. Throws when empty. */
-function loadPrompt(serviceRoot: string, name: string): string {
-  const path = join(serviceRoot, "prompts", name);
-  const { mtimeMs } = statSync(path);
-  const cached = promptCache.get(path);
-  if (cached && cached.mtimeMs === mtimeMs) {
-    return cached.text;
-  }
-  const text = readFileSync(path, "utf8").trim();
-  if (!text) {
-    throw new Error(`prompt ${name} is empty`);
-  }
-  promptCache.set(path, { mtimeMs, text });
-  return text;
-}
+import { loadPrompt } from "../prompts.js";
 
 /**
  * lineageBlock states runtime facts the model cannot know on its own: who it is
  * and its parent. How the loop works, messaging discipline, and the rest of the standing
- * doctrine live in Dwar's agent block (cached, shared across agents) —
+ * doctrine live in the agent doctrine (`prompts/agent.md`, a cached system block of every agent step, see dwar/client.ts) —
  * deliberately not restated here, so there is one source of truth.
  */
 function lineageBlock(agentId: string | null, parentAgentId: string | null): string {
@@ -214,7 +195,7 @@ export function threadWindow(
 /**
  * An agent's request: its system, then its thread window (see threadWindow), no wider than
  * the room the budget leaves after the system and the tools. Messages that left the window
- * are reached through get_logs and memory. Dwar prepends its agent block as a cached block.
+ * are reached through get_logs and memory. The Dwar client adds the agent doctrine after it (see dwar/client.ts agentBody).
  * For a wake that continues a job, the job's earlier steps come with it (see continuation.ts).
  */
 export async function assembleContext(opts: {
