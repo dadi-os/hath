@@ -4,6 +4,7 @@
  */
 
 import type { WakeCounts } from "../db/wakes.js";
+import type { AgentIcon } from "../agent-icon.js";
 import type { AgentPresence, MessageKind, WakeReasonKind } from "../types/domain.js";
 import type { RuntimeLog } from "./engine.js";
 
@@ -62,7 +63,7 @@ export type RuntimeEvent =
       parent_agent_id: string | null;
       name: string;
       /** The icon its creator chose (see agent-icon.ts). */
-      icon: string;
+      icon: AgentIcon;
       at: string;
     }
   | {
@@ -70,8 +71,8 @@ export type RuntimeEvent =
       agent_id: string;
       name: string;
       active: boolean;
-      /** Its icon after the change; null only for an agent made before icons that has none yet. */
-      icon: string | null;
+      /** Its icon after the change. */
+      icon: AgentIcon;
       at: string;
     }
   | {

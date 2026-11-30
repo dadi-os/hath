@@ -14,6 +14,7 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { AgentIcon } from "../agent-icon.js";
 import type { ActivityKind, JobState, MessageStatus, MessageKind, WakeReasonKind } from "../types/domain.js";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -26,11 +27,8 @@ export const agents = pgTable(
     systemPrompt: text("system_prompt").notNull(),
     /** The agent's entry in the agent directory, in its template (see runtime/directory.ts); null until set. */
     description: text("description"),
-    /**
-     * The catalogue key of the agent's icon (see agent-icon.ts), chosen by an agent. Null only on
-     * agents made before icons, until the backfill gives each one and the column becomes NOT NULL.
-     */
-    icon: text("icon"),
+    /** The catalogue key of the agent's icon (see agent-icon.ts), chosen by an agent. */
+    icon: text("icon").$type<AgentIcon>().notNull(),
     /** Deleting a parent deletes its whole subtree. */
     parentAgentId: text("parent_agent_id").references((): AnyPgColumn => agents.id, {
       onDelete: "cascade",

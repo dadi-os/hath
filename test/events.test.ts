@@ -47,7 +47,7 @@ test("EventBus.subscribe receives emitted events; unsubscribe stops delivery", (
   });
   bus.emit({
     type: "agent_modified",
-    icon: null,
+    icon: "star",
     agent_id: agentId,
     name: "alpha",
     active: true,
@@ -57,7 +57,7 @@ test("EventBus.subscribe receives emitted events; unsubscribe stops delivery", (
   unsubscribe();
   bus.emit({
     type: "agent_modified",
-    icon: null,
+    icon: "star",
     agent_id: agentId,
     name: "alpha",
     active: false,
