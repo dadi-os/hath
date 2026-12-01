@@ -226,7 +226,7 @@ export const jobs = pgTable(
 /**
  * A reminder: an agent's own later wake (see runtime/reminders.ts). One-shot when `recurrence` is
  * null (the row is deleted when it fires), recurring otherwise (`next_run_at` moves on; the row
- * goes inactive when `until` or `max_runs` ends it, or when it is cancelled). `job_id` set means
+ * goes inactive when `max_runs` ends it, or when it is cancelled). `job_id` set means
  * each firing continues that job; null means each firing opens a fresh job with no requester
  * (`jobs.reminder_id` names the reminder) and closes the previous run's (`last_job_id`).
  * `title` is the agent's handle, unique among its reminders.

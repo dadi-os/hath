@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cadenceLabel, expandWindow, nextRunAfter, parseDays, parseDuration, parseTimeOfDay, recurrenceKind, resolveAt, ReminderError } from "../src/runtime/reminders.js";
+import { cadenceLabel, nextRunAfter, parseDays, parseDuration, parseTimeOfDay, recurrenceKind, resolveAt, ReminderError } from "../src/runtime/reminders.js";
 import { recurrenceOf } from "../src/tools/hath/reminders.js";
 import { toLegacyReminderRecord, toReminderRecord, toRoutineRecord } from "../src/serialize.js";
 import type { ReminderRow } from "../src/db/schema.js";
@@ -9,7 +9,7 @@ import type { Recurrence } from "../src/types/domain.js";
 // The box's zone in CI and on the box; the DST cases below are this zone's 2026 changes.
 process.env.TZ = "America/New_York";
 
-const rec = (over: Partial<Recurrence>): Recurrence => ({ times: null, days: null, month_days: null, every_minutes: null, between: null, until: null, max_runs: null, ...over });
+const rec = (over: Partial<Recurrence>): Recurrence => ({ times: null, days: null, every_minutes: null, max_runs: null, ...over });
 
 test("a duration reads as minutes, and a bad one says what to write", () => {
   assert.equal(parseDuration("10m", "in"), 10);
@@ -59,11 +59,6 @@ test("a daily or weekly recurrence runs at the first listed time after now, on a
   assert.deepEqual(nextRunAfter(rec({ times: ["08:00"], days: ["mon", "tue", "wed", "thu", "fri"] }), new Date(2026, 10, 13, 9, 0), friday8), new Date(2026, 10, 16, 8, 0), "Friday after 8 goes to Monday");
 });
 
-test("a monthly recurrence runs on its days, and a day past a month's end on its last day", () => {
-  assert.deepEqual(nextRunAfter(rec({ times: ["09:00"], month_days: [1, 15] }), new Date(2026, 11, 1, 10, 0), new Date()), new Date(2026, 11, 15, 9, 0));
-  assert.deepEqual(nextRunAfter(rec({ times: ["09:00"], month_days: [31] }), new Date(2027, 1, 1), new Date()), new Date(2027, 1, 28, 9, 0));
-});
-
 test("an interval counts from its anchor, and a run missed during an outage fires once, on the grid", () => {
   const anchor = new Date(2026, 11, 1, 8, 0);
   const every2h = rec({ every_minutes: 120 });
@@ -73,22 +68,15 @@ test("an interval counts from its anchor, and a run missed during an outage fire
   assert.deepEqual(nextRunAfter(weekdayHourly, new Date(2026, 11, 1, 23, 30), anchor), new Date(2026, 11, 7, 0, 0), "Tuesday 11:30 PM skips to Monday");
 });
 
-test("an interval between two times keeps wall time and starts at from", () => {
-  assert.deepEqual(expandWindow("08:00", "22:00", 120), ["08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00", "22:00"]);
-  assert.throws(() => expandWindow("22:00", "02:00", 60), /must run forward within one day/);
-  const window = rec({ times: expandWindow("08:00", "12:00", 120), every_minutes: 120, between: { from: "08:00", to: "12:00" } });
-  assert.deepEqual(nextRunAfter(window, new Date(2026, 11, 1, 12, 30), new Date()), new Date(2026, 11, 2, 8, 0));
-  assert.equal(recurrenceKind(window), "interval");
-});
-
-test("until ends a recurrence: no run after it", () => {
-  const until = new Date(2026, 11, 1, 22, 0).toISOString();
-  const every2h = rec({ every_minutes: 120, until });
-  const anchor = new Date(2026, 11, 1, 18, 0);
-  assert.deepEqual(nextRunAfter(every2h, anchor, anchor), new Date(2026, 11, 1, 20, 0));
-  assert.deepEqual(nextRunAfter(every2h, new Date(2026, 11, 1, 20, 0), new Date(2026, 11, 1, 20, 0)), new Date(2026, 11, 1, 22, 0), "until is inclusive");
-  assert.equal(nextRunAfter(every2h, new Date(2026, 11, 1, 22, 0), new Date(2026, 11, 1, 22, 0)), null);
-  assert.equal(nextRunAfter(rec({ times: ["09:00"], until }), new Date(2026, 11, 1, 10, 0), new Date()), null);
+test("several times a day fire one after another, and the next day starts again at the first", () => {
+  const sprint = rec({ times: ["09:20", "13:10", "19:40"] });
+  const fired: string[] = [];
+  let at = new Date(2026, 11, 1, 8, 0);
+  for (let i = 0; i < 4; i += 1) {
+    at = nextRunAfter(sprint, at, at);
+    fired.push(`${at.getDate()} ${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`);
+  }
+  assert.deepEqual(fired, ["1 9:20", "1 13:10", "1 19:40", "2 9:20"]);
 });
 
 test("daylight saving keeps the wall time of a daily run, and an interval keeps elapsed time", () => {
@@ -103,39 +91,24 @@ test("daylight saving keeps the wall time of a daily run, and an interval keeps 
   assert.equal(nextRunAfter(rec({ every_minutes: 180 }), anchor, anchor)?.toISOString(), "2026-03-08T09:00:00.000Z", "three real hours");
 });
 
-test("a jitter spread moves every run by the same offset, and stays on the grid", () => {
-  const spread = rec({ times: ["19:00"], jitter_minutes: 15, offset_minutes: 7 });
-  assert.deepEqual(nextRunAfter(spread, new Date(2026, 11, 1, 18, 0), new Date()), new Date(2026, 11, 1, 19, 7));
-  assert.deepEqual(nextRunAfter(spread, new Date(2026, 11, 1, 19, 7), new Date()), new Date(2026, 11, 2, 19, 7), "the run after 7:07 is tomorrow's 7:07");
-  const offset = recurrenceOf({ at: "19:00", jitter: "15m" }, new Date(2026, 11, 1, 16, 0)).offset_minutes!;
-  assert.ok(offset >= 0 && offset <= 15);
-  assert.throws(() => recurrenceOf({ at: "19:00", jitter: "3h" }, new Date()), /at most 2h/);
-  assert.match(cadenceLabel(spread), /^daily 7:00 PM \(\+7m spread\)$/);
-});
-
 test("every reads into a recurrence, and a wrong shape says what to write", () => {
-  const now = new Date(2026, 11, 1, 16, 0);
-  assert.deepEqual(recurrenceOf({ days: "weekdays", at: "8:00" }, now), rec({ times: ["08:00"], days: ["mon", "tue", "wed", "thu", "fri"] }));
-  assert.deepEqual(recurrenceOf({ at: ["19:40", "09:20", "13:10", "09:20"] }, now).times, ["09:20", "13:10", "19:40"]);
-  assert.equal(recurrenceOf({ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], at: "09:30" }, now).days, null, "all seven days is every day");
-  assert.deepEqual(recurrenceOf({ interval: "2h", until: "22:00" }, now), rec({ every_minutes: 120, until: new Date(2026, 11, 1, 22, 0).toISOString() }));
-  assert.deepEqual(recurrenceOf({ interval: "20m", max_runs: 3 }, now), rec({ every_minutes: 20, max_runs: 3 }));
-  assert.throws(() => recurrenceOf({ days: "weekdays" }, now), /every needs at \(local times of day/);
-  assert.throws(() => recurrenceOf({ at: "08:00", interval: "2h" }, now), /every.at and every.interval do not mix/);
-  assert.throws(() => recurrenceOf({ at: "08:00", between: { from: "08:00", to: "10:00" } }, now), /every.between goes with every.interval/);
-  assert.throws(() => recurrenceOf({ interval: "2m" }, now), /at least 5 minutes/);
-  assert.throws(() => recurrenceOf({ at: "08:00", days: "weekdays", month_days: [1] }, now), /do not mix/);
-  assert.throws(() => recurrenceOf({ at: "08:00", until: "2026-11-30T00:00" }, now), /has already passed/);
+  assert.deepEqual(recurrenceOf({ days: "weekdays", at: "8:00" }), rec({ times: ["08:00"], days: ["mon", "tue", "wed", "thu", "fri"] }));
+  assert.deepEqual(recurrenceOf({ at: ["19:40", "09:20", "13:10", "09:20"] }).times, ["09:20", "13:10", "19:40"], "several times, sorted, once each");
+  assert.equal(recurrenceOf({ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], at: "09:30" }).days, null, "all seven days is every day");
+  assert.deepEqual(recurrenceOf({ interval: "20m", max_runs: 3 }), rec({ every_minutes: 20, max_runs: 3 }));
+  assert.throws(() => recurrenceOf({ days: "weekdays" }), /every needs at \(local times of day/);
+  assert.throws(() => recurrenceOf({ at: "08:00", interval: "2h" }), /every.at and every.interval do not mix/);
+  assert.throws(() => recurrenceOf({ interval: "2m" }), /at least 5 minutes/);
 });
 
 test("a cadence reads as the agent would say it", () => {
   assert.equal(cadenceLabel(null), "once");
   assert.equal(cadenceLabel(rec({ times: ["07:00"] })), "daily 7:00 AM");
   assert.equal(cadenceLabel(rec({ times: ["08:00"], days: ["mon", "tue", "wed", "thu", "fri"] })), "weekdays 8:00 AM");
+  assert.equal(cadenceLabel(rec({ times: ["09:20", "13:10", "19:40"] })), "daily 9:20 AM, 1:10 PM, 7:40 PM");
   assert.equal(cadenceLabel(rec({ times: ["09:00", "13:30"], days: ["mon", "thu"] })), "Mon, Thu 9:00 AM, 1:30 PM");
-  assert.equal(cadenceLabel(rec({ times: ["09:00"], month_days: [1, 22] })), "monthly on the 1st, 22nd 9:00 AM");
   assert.equal(cadenceLabel(rec({ every_minutes: 150, max_runs: 4 }), 1), "every 2h 30m · 1 of 4 runs");
-  assert.equal(cadenceLabel(rec({ times: ["08:00", "10:00"], every_minutes: 120, between: { from: "08:00", to: "10:00" } })), "every 2h 8:00 AM–10:00 AM");
+  assert.equal(cadenceLabel(rec({ every_minutes: 30, days: ["sat", "sun"] })), "every 30m on weekends");
 });
 
 const base: ReminderRow = {
@@ -176,7 +149,7 @@ test("the compat routine shape is the one the apps read before unification", () 
 
 test("the new reminder record carries the recurrence with its kind", () => {
   const record = toReminderRecord(base);
-  assert.deepEqual(record.recurrence, { kind: "weekly", at_local: ["07:30"], days: ["mon", "fri"], month_days: null, every_minutes: null, between: null, until: null, max_runs: null, offset_minutes: 0 });
+  assert.deepEqual(record.recurrence, { kind: "weekly", at_local: ["07:30"], days: ["mon", "fri"], every_minutes: null, max_runs: null });
   assert.equal(record.runs, 3);
   assert.equal(toReminderRecord({ ...base, recurrence: null }).recurrence, null);
 });

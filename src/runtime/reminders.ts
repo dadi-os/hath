@@ -151,38 +151,8 @@ export function parseDays(value: readonly string[] | string, field = "every.days
   return WEEKDAYS.filter((day) => days.includes(day));
 }
 
-/** expandWindow is every `HH:MM` from `from` to `to` (inclusive) in steps of `everyMinutes`. */
-export function expandWindow(from: string, to: string, everyMinutes: number): string[] {
-  const minutesOf = (time: string) => {
-    const [h, m] = time.split(":").map(Number) as [number, number];
-    return h * 60 + m;
-  };
-  const start = minutesOf(from);
-  const end = minutesOf(to);
-  if (end <= start) {
-    throw new ReminderError("invalid_cadence", `every.between must run forward within one day: from "${from}" is not before to "${to}"`);
-  }
-  const times: string[] = [];
-  for (let at = start; at <= end; at += everyMinutes) {
-    times.push(`${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`);
-  }
-  return times;
-}
-
-function lastDayOfMonth(day: Date): number {
-  return new Date(day.getFullYear(), day.getMonth() + 1, 0).getDate();
-}
-
 function dayAllowed(recurrence: Recurrence, day: Date): boolean {
-  if (recurrence.days !== null && !recurrence.days.includes(WEEKDAY_OF_INDEX[day.getDay()]!)) {
-    return false;
-  }
-  if (recurrence.month_days !== null) {
-    const date = day.getDate();
-    const last = lastDayOfMonth(day);
-    return recurrence.month_days.some((wanted) => wanted === date || (date === last && wanted > last));
-  }
-  return true;
+  return recurrence.days === null || recurrence.days.includes(WEEKDAY_OF_INDEX[day.getDay()]!);
 }
 
 /** The kind of a recurrence, as the API and the agent read it. */
@@ -190,50 +160,29 @@ export function recurrenceKind(recurrence: Recurrence): RecurrenceKind {
   if (recurrence.every_minutes !== null) {
     return "interval";
   }
-  if (recurrence.month_days !== null) {
-    return "monthly";
-  }
   return recurrence.days === null ? "daily" : "weekly";
 }
 
 /**
- * nextRunAfter is the first run of `recurrence` strictly after `after`, or null when `until` ends
- * it first. A plain interval counts from `anchor` (the run that just came due) in whole steps, so a
- * run missed while hath was down fires once and the next lands on the interval's own grid; every
- * other recurrence is the first listed local time on an allowed day.
+ * nextRunAfter is the first run of `recurrence` strictly after `after`. An interval counts from
+ * `anchor` (the run that just came due) in whole steps, so a run missed while hath was down fires
+ * once and the next lands on the interval's own grid; set times are the first listed local time
+ * on an allowed day.
  */
-export function nextRunAfter(recurrence: Recurrence, after: Date, anchor: Date): Date | null {
-  const shift = (recurrence.offset_minutes ?? 0) * 60_000;
-  if (shift === 0) {
-    return gridRunAfter(recurrence, after, anchor);
-  }
-  const base = gridRunAfter({ ...recurrence, until: null }, new Date(after.getTime() - shift), new Date(anchor.getTime() - shift));
-  const at = base === null ? null : new Date(base.getTime() + shift);
-  return at !== null && (recurrence.until === null || at.getTime() <= new Date(recurrence.until).getTime()) ? at : null;
-}
-
-/** gridRunAfter is nextRunAfter on the recurrence's own grid, before any spread. */
-function gridRunAfter(recurrence: Recurrence, after: Date, anchor: Date): Date | null {
-  const until = recurrence.until === null ? null : new Date(recurrence.until);
-  const within = (at: Date) => (until === null || at.getTime() <= until.getTime() ? at : null);
+export function nextRunAfter(recurrence: Recurrence, after: Date, anchor: Date): Date {
   if (recurrence.times === null) {
     const step = (recurrence.every_minutes ?? 0) * 60_000;
     if (step <= 0) {
       throw new Error("an interval recurrence needs every_minutes");
     }
-    let k = Math.max(1, Math.floor((after.getTime() - anchor.getTime()) / step) + 1);
-    for (let tries = 0; tries < 200_000; tries += 1, k += 1) {
+    for (let k = Math.max(1, Math.floor((after.getTime() - anchor.getTime()) / step) + 1); ; k += 1) {
       const at = new Date(anchor.getTime() + k * step);
-      if (until !== null && at.getTime() > until.getTime()) {
-        return null;
-      }
       if (at.getTime() > after.getTime() && dayAllowed(recurrence, at)) {
         return at;
       }
     }
-    return null;
   }
-  for (let offset = 0; offset <= 400; offset += 1) {
+  for (let offset = 0; offset <= 7; offset += 1) {
     const day = new Date(after.getFullYear(), after.getMonth(), after.getDate() + offset);
     if (!dayAllowed(recurrence, day)) {
       continue;
@@ -241,11 +190,11 @@ function gridRunAfter(recurrence: Recurrence, after: Date, anchor: Date): Date |
     for (const time of recurrence.times) {
       const at = atTime(day, time);
       if (at.getTime() > after.getTime()) {
-        return within(at);
+        return at;
       }
     }
   }
-  return null;
+  throw new Error(`no run of ${JSON.stringify(recurrence)} within a week of ${after.toISOString()}`);
 }
 
 function timeLabel(time: string): string {
@@ -266,11 +215,6 @@ function durationLabel(minutes: number): string {
   return parts.join(" ") || "0m";
 }
 
-function ordinal(n: number): string {
-  const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
-  return `${n}${suffix}`;
-}
-
 function daysLabel(days: readonly Weekday[]): string {
   const key = days.join(",");
   if (key === "mon,tue,wed,thu,fri") {
@@ -287,36 +231,18 @@ function daysLabel(days: readonly Weekday[]): string {
 
 /**
  * cadenceLabel is a reminder's cadence as the agent reads it: `once`, `daily 7:00 AM`,
- * `weekdays 8:00 AM`, `Mon, Thu 9:00 AM, 1:30 PM`, `monthly on the 1st 9:00 AM`,
- * `every 2h 8:00 AM–10:00 PM`, `every 30m`, with ` until <time>` and ` · 3 of 6 runs` when set.
+ * `weekdays 8:00 AM`, `daily 9:20 AM, 1:10 PM, 7:40 PM`, `every 30m on weekdays`, with
+ * ` · 3 of 6 runs` when it has a run limit.
  */
 export function cadenceLabel(recurrence: Recurrence | null, runs = 0): string {
   if (recurrence === null) {
     return "once";
   }
-  const times = recurrence.times?.map(timeLabel).join(", ") ?? "";
-  const on = recurrence.days === null ? "" : `${daysLabel(recurrence.days)} `;
-  let label: string;
-  switch (recurrenceKind(recurrence)) {
-    case "interval":
-      label = `every ${durationLabel(recurrence.every_minutes!)}${recurrence.between === null ? "" : ` ${timeLabel(recurrence.between.from)}–${timeLabel(recurrence.between.to)}`}${recurrence.days === null ? "" : ` on ${daysLabel(recurrence.days)}`}`;
-      break;
-    case "monthly":
-      label = `monthly on the ${recurrence.month_days!.map(ordinal).join(", ")} ${times}`;
-      break;
-    default:
-      label = recurrence.days === null ? `daily ${times}` : `${on}${times}`;
-  }
-  if (recurrence.until !== null) {
-    label += ` until ${localTime(new Date(recurrence.until))}`;
-  }
-  if ((recurrence.offset_minutes ?? 0) > 0) {
-    label += ` (+${recurrence.offset_minutes}m spread)`;
-  }
-  if (recurrence.max_runs !== null) {
-    label += ` · ${runs} of ${recurrence.max_runs} runs`;
-  }
-  return label;
+  const label =
+    recurrence.times === null
+      ? `every ${durationLabel(recurrence.every_minutes!)}${recurrence.days === null ? "" : ` on ${daysLabel(recurrence.days)}`}`
+      : `${recurrence.days === null ? "daily" : daysLabel(recurrence.days)} ${recurrence.times.map(timeLabel).join(", ")}`;
+  return recurrence.max_runs === null ? label : `${label} · ${runs} of ${recurrence.max_runs} runs`;
 }
 
 /** inWords is how far `at` is from `now`, as `in 2h 10m`. */

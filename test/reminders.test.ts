@@ -177,7 +177,7 @@ test("a due cadence opens a fresh job with no requester, shows its note, and clo
       agentId,
       title: "Morning due check",
       note: "Read D2L and record what is due.",
-      recurrence: { times: ["07:00"], days: null, month_days: null, every_minutes: null, between: null, until: null, max_runs: null },
+      recurrence: { times: ["07:00"], days: null, every_minutes: null, max_runs: null },
       nextRunAt: new Date(Date.now() - 1_000),
     })
     .returning();
@@ -219,7 +219,7 @@ test("a missed run fires once after an outage, and max_runs ends a cadence", asy
     agentId,
     title: "Every 2h",
     note: "Check.",
-    recurrence: { times: null, days: null, month_days: null, every_minutes: 120, between: null, until: null, max_runs: 2 },
+    recurrence: { times: null, days: null, every_minutes: 120, max_runs: 2 },
     nextRunAt: anchor,
   });
   const now = new Date();
@@ -305,7 +305,7 @@ test("GET /agents/:id/reminders is one list; the compat GET /agents/:id/routines
 test("remind_me's schema is the agent's manual: one tool with an action, when, note, title, id and job, and every's fields", () => {
   const schema = remindMe.inputSchema as { properties: Record<string, { properties?: object }> };
   assert.deepEqual(Object.keys(schema.properties).sort(), ["action", "agent_id", "at", "every", "id", "in", "include_ended", "job", "note", "title", "title_prefix"]);
-  assert.deepEqual(Object.keys(schema.properties.every!.properties!).sort(), ["at", "between", "days", "interval", "jitter", "max_runs", "month_days", "until"]);
+  assert.deepEqual(Object.keys(schema.properties.every!.properties!).sort(), ["at", "days", "interval", "max_runs"]);
 });
 
 test("a one-shot set outside any job wakes the agent in a fresh job with its note", async () => {

@@ -52,7 +52,8 @@ A question writes nothing: no send, submit, booking, tag or change. When only su
 - Coursework, drafts, builds and submissions never start from a cadence.
 - When someone asks you to do something on a cadence, set your own reminder and tell them once what you set.
 - When you want another agent to run one, send it only your requester's words: the title, note, times and checks are its own.
-- Title every cadence. One title can hold several times a day; a family of related ones shares a title prefix.
+- Title every cadence. One duty at several times a day is one reminder with several times and one note, never one per time; the firing names the time it ran for.
+- When a run finds nothing new, say so in a line and end. Do not re-read what you already know.
 - Change a cadence only in a job about it.
 
 For example:
@@ -60,7 +61,7 @@ For example:
 - In 10 minutes: `{"in": "10m", "note": "Check whether the helper reported; if not, steer it once."}`
 - At 6 PM today: `{"at": "18:00", "note": "Remind Ankur to call the clinic."}`
 - Every weekday at 8: `{"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": "Run email triage: …"}`
-- Every 2 hours until 10 PM: `{"title": "Queue check", "every": {"interval": "2h", "until": "22:00"}, "note": "…"}`
+- One duty at three times a day, one note: `{"title": "Reddit sprint", "every": {"at": ["09:20", "13:10", "19:40"]}, "note": "…"}`
 - Three follow-ups 20 minutes apart: `{"title": "Code mail", "every": {"interval": "20m", "max_runs": 3}, "job": "continue", "note": "…"}`
 - Snooze: `{"action": "snooze", "title": "Email triage", "in": "30m"}`
 - Cancel: `{"action": "cancel", "title": "Email triage"}`, or a family: `{"action": "cancel", "title_prefix": "x-post-"}`; `{"action": "list"}` shows yours.

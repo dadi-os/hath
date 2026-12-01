@@ -8,7 +8,7 @@ import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agents, jobs, reminders, type ReminderRow } from "../db/schema.js";
 import type { WakeOrigin } from "../types/domain.js";
-import { clip, recordActivity } from "./activity.js";
+import { clip, localTime, recordActivity } from "./activity.js";
 import { deliverAgentMessage, type DeliverDeps } from "./deliver.js";
 import type { EventBus } from "./events.js";
 import { OPEN_STATES } from "./jobs.js";
@@ -77,7 +77,7 @@ export function createScheduler(opts: {
   /**
    * advanceDue takes every due active reminder, at most once: a one-shot is deleted, a cadence
    * moves to its next run after `now` (a run missed while hath was down fires once, not once per
-   * missed run) or goes inactive when `until` or `max_runs` ends it. Returns what fired.
+   * missed run) or goes inactive when `max_runs` ends it. Returns what fired.
    */
   async function advanceDue(now: Date): Promise<Fired[]> {
     return opts.db.transaction(async (tx) => {
@@ -136,7 +136,7 @@ export function createScheduler(opts: {
       fromAgentId: row.agentId,
       toAgentId: row.agentId,
       // A one-shot's row is gone once it fires, so its note travels in the notice; a cadence's note is in the wake header.
-      content: row.recurrence === null ? `[Reminder${row.title === null ? "" : ` "${row.title}"`}] ${row.note}` : `${named(row).replace(/^y/, "Y")} fired at ${firedAt.toISOString()}.`,
+      content: row.recurrence === null ? `[Reminder${row.title === null ? "" : ` "${row.title}"`}] ${row.note}` : `${named(row).replace(/^y/, "Y")} fired for its ${localTime(firedAt)} run.`,
       notice: "reminder",
       wokenBy: named(row),
       scheduleId: row.id,
