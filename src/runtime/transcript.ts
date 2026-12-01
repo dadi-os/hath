@@ -17,7 +17,7 @@ export type TranscriptEntry = {
   status: MessageStatus | null;
   /** A notice is hath's word that an agent's work stopped, never chat; absent means message. */
   kind?: MessageKind;
-  /** Set when hath sent an agent's message for it (a pickup, see pickups.ts; kept in `messages.sent_by`). */
+  /** Set when hath sent an agent's message for it (an answer-by notice; kept in `messages.sent_by`). */
   sentBy?: "hath";
   /** The job the message is stamped with (see job-of.ts); null for none. For a message between agents it is the sender's job. */
   jobId: string | null;

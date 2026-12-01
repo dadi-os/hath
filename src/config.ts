@@ -31,7 +31,6 @@ const fileSchema = z.object({
     recovery_window_minutes: z.number().int().positive(),
     prompt_ceiling_tokens: z.number().int().positive(),
     prompt_trim_tokens: z.number().int().positive(),
-    pickup_delay_s: z.number().int().positive(),
     answer_by_minutes: z.number().int().positive(),
     activity_hours: z.number().int().positive(),
     activity_ceiling_share: z.number().positive().max(1),

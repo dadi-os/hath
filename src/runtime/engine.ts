@@ -49,7 +49,6 @@ import { callModel, runStep, stepRequest, syncWake, type StepDeps } from "./step
 import { SEND_MESSAGE, type WakeOrigin } from "../types/domain.js";
 import { sweepCaches } from "./retention.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { sendPickups } from "./pickups.js";
 import { WakeActivity } from "./wake-activity.js";
 import { presenceOf, PresenceTracker, standingsOf, THINKING, toolActivity } from "./presence.js";
 import { PresenceFeed, ThoughtFeed } from "./presence-feed.js";
@@ -203,15 +202,6 @@ export function createRuntime(opts: {
     }
   }
 
-  /** isLive is true when the agent's loop is running, or it waits on something pending. */
-  async function isLive(agentId: string): Promise<boolean> {
-    if (locks.isBusy(agentId)) {
-      return true;
-    }
-    const watch = await watchOf(opts.db, agentId);
-    return watch !== undefined && watch.targets.length > 0;
-  }
-
   /**
    * beginWake writes the new wake's row and announces it once written, so a client that
    * refetches on `wake_started` finds it. A failed write is logged; the wake still runs.
@@ -301,12 +291,6 @@ export function createRuntime(opts: {
     sweep: async (now) => {
       const swept = await sweepCaches(files, opts.config.files.cache_retention_days, now);
       opts.log.info({ code: "cache_swept", files: swept }, "cache sweep done");
-    },
-    pickups: async (now) => {
-      const sent = await sendPickups(deliverDeps, now, opts.config.runtime.pickup_delay_s * 1000, isLive);
-      if (sent > 0) {
-        opts.log.info({ code: "pickups_sent", count: sent }, "hath sent pickups for overdue jobs");
-      }
     },
   });
 

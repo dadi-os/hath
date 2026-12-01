@@ -107,7 +107,7 @@ export const messages = pgTable(
      * and on messages that belong to no job.
      */
     jobId: uuid("job_id"),
-    /** `hath` on a message hath sent for the agent (a pickup, an answer-by notice); null on every other. */
+    /** `hath` on a message hath sent for the agent (an answer-by notice); null on every other. */
     sentBy: text("sent_by").$type<"hath">(),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },

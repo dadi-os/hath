@@ -39,10 +39,6 @@ recovery_window_minutes = 10
 # prefix holds until the next trim.
 prompt_ceiling_tokens = 96000
 prompt_trim_tokens = 16000
-# pickup_delay_s: how long Ankur's job waits for an answer before hath sends him the pickup
-# ("Working on it.", a message marked sent_by hath) for the agent, once per job, and only while the
-# agent is running or waiting on something pending. Agents send no pickup lines of their own.
-pickup_delay_s = 180
 # answer_by_minutes: a job Ankur opens is due this many minutes after his message (jobs.answer_by).
 # The wake header shows the time, and when it passes with the job still open hath wakes the agent
 # with what has and has not come in. Five minutes is Ankur's policy for his questions; it depends

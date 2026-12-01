@@ -267,8 +267,7 @@ export type Arrivals = {
  * arrivalsSince folds thread entries newer than `afterSeq` into one user turn, so messages that
  * land mid-wake join the scratchpad at the point they arrived instead of rewriting the history
  * above it. Each is marked with its job. The agent's own sends are not folded back in: the
- * step that made each already holds the call, and hath's pickups for the agent arrive as a
- * separate line.
+ * step that made each already holds the call.
  */
 export function arrivalsSince(transcript: TranscriptStore, agentId: string, afterSeq: number): Arrivals {
   const fresh = transcript.transcriptFor(agentId).filter((row) => row.seq > afterSeq);

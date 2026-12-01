@@ -60,7 +60,7 @@ export async function blockOpenJob(db: Db, requester: string | null, agent: stri
  * recordStatus applies the status of an agent's message `seq` to job `job` when the message is
  * to the job's requester: done or blocked closes the job, needs_input parks it on that question,
  * and a message with no status is the answer, so it closes the job as done. A message to anyone
- * else, or one hath sent for the agent (a pickup), leaves the job as it is.
+ * else, or one hath sent for the agent (an answer-by notice), leaves the job as it is.
  */
 export async function recordStatus(
   db: Db,

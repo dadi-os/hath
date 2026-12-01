@@ -7,7 +7,6 @@ import { migrate } from "../src/db/migrate.js";
 import { agentActivity, agentLogs, jobs, messages } from "../src/db/schema.js";
 import { deliverAgentMessage, deliverUserMessage } from "../src/runtime/deliver.js";
 import { createRuntime } from "../src/runtime/engine.js";
-import { sendPickups } from "../src/runtime/pickups.js";
 import { executeTool } from "../src/runtime/tools.js";
 import type { DwarChatRequest } from "../src/types/domain.js";
 import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, silentLog, testConfig, yieldTurn } from "./helpers.js";
@@ -104,33 +103,6 @@ test("answer-by lists the unanswered ask and the helper still working under not 
   await runtime.waitUntilIdle();
   const [notice] = await answerNotices(agentId);
   assert.match(notice!.content, /in: nothing yet\n {2}not in: answer-silent has not answered, task\/browser\/1 is still working$/);
-});
-
-test("a pickup goes only to a live Ankur job that has no word from the agent yet, once", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "pickup-live", systemPrompt: "agent" });
-  const { runtime } = harness();
-  const { job } = await ankursJob(runtime, agentId, "plan my week");
-  await handle.db.insert(agentLogs).values({ id: randomUUID(), agentId, jobId: job.id, event: "response", payload: {} });
-  const later = new Date(Date.now() + 200_000);
-  const deps = quiet(runtime);
-
-  assert.equal(await sendPickups(deps, later, 180_000, async () => false), 0, "an agent that only yielded has nothing in hand");
-  assert.equal(await sendPickups(deps, new Date(Date.now() + 60_000), 180_000, async () => true), 0, "not overdue yet");
-  assert.equal(await sendPickups(deps, later, 180_000, async () => true), 1);
-  assert.equal(await sendPickups(deps, later, 180_000, async () => true), 0, "once");
-  const [pickup] = await handle.db.select().from(messages).where(and(eq(messages.fromAgentId, agentId), isNull(messages.toAgentId)));
-  assert.equal(pickup?.content, "Working on it.");
-});
-
-test("a pickup is not sent for a job the agent has already answered", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "pickup-answered", systemPrompt: "agent" });
-  const { runtime } = harness();
-  const { job } = await ankursJob(runtime, agentId, "what is due?");
-  await handle.db.insert(agentLogs).values({ id: randomUUID(), agentId, jobId: job.id, event: "response", payload: {} });
-  await deliverAgentMessage(quiet(runtime), { fromAgentId: agentId, toAgentId: null, content: "Nothing.", jobId: job.id, status: "done" });
-  assert.equal(await sendPickups(quiet(runtime), new Date(Date.now() + 200_000), 180_000, async () => true), 0);
 });
 
 test("stopping an agent halts its job's helper tasks, marks the job stopped and records it; the route does the same", async () => {

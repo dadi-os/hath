@@ -1,6 +1,6 @@
 /**
  * The ticker: wakes the agents whose waits are due, tells agents their answer time passed, fires due routines
- * and reminders, sends hath's pickups and sweeps the file caches. A routine firing opens a job of its own with no
+ * and reminders and sweeps the file caches. A routine firing opens a job of its own with no
  * requester; a reminder fires into its job.
  */
 
@@ -38,7 +38,7 @@ type FiredRoutine = { row: RoutineRow; firedAt: Date };
 /**
  * Polls every `tickSeconds`: sweeps the file caches once a day, wakes each agent
  * whose wait is due, tells each whose Ankur job is past its answer time, fires due routines and
- * reminders into their owners' jobs, and sends hath's pickups.
+ * reminders into their owners' jobs.
  */
 export function createScheduler(opts: {
   db: Db;
@@ -57,8 +57,6 @@ export function createScheduler(opts: {
   watches: WatchDeps;
   /** The cache retention sweep (see retention.ts), run on the first tick and then daily. */
   sweep: (now: Date) => Promise<void>;
-  /** hath's pickups for Ankur's overdue jobs (see pickups.ts), run every tick. */
-  pickups: (now: Date) => Promise<void>;
 }): Scheduler {
   let timer: ReturnType<typeof setInterval> | undefined;
   let ticking = false;
@@ -216,11 +214,6 @@ export function createScheduler(opts: {
       }
     } catch (err) {
       opts.log.error({ code: "schedule_tick_failed", err }, "schedule tick failed");
-    }
-    try {
-      await opts.pickups(now);
-    } catch (err) {
-      opts.log.error({ code: "pickups_failed", err }, "pickup pass failed");
     }
     try {
       if (lastSweep === undefined || now.getTime() - lastSweep.getTime() >= SWEEP_INTERVAL_MS) {

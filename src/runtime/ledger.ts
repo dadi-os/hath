@@ -27,7 +27,7 @@ function clip(text: string, limit: number): string {
  * jobLedger is what `job`'s agent has done in it. The opening message is the one at
  * `job.openedSeq`; an ask is a message the agent sent in the job to an agent other than its
  * requester, answered by that agent's first message back; the helpers are the tasks steered
- * in the job; what it told the requester leaves out hath's own pickups. Throws when the
+ * in the job; what it told the requester leaves out hath's own notices. Throws when the
  * opening message does not exist.
  */
 export async function jobLedger(db: Db, job: JobRow): Promise<JobLedger> {
