@@ -683,7 +683,7 @@ function use(name: string, id: string, input: unknown): DwarResponseBlock {
 
 test("a turn of only sends and steers, with any saves, ends the run by itself; a store alone, or anything else, does not", async () => {
   const cases: Array<{ name: string; calls: Array<[string, unknown]>; failing?: string; ends: boolean }> = [
-    { name: "result and saves", calls: [["write_file", {}], ["ingest_memory", {}], ["set_routine", {}], ["send_message", { to: "ankur", content: "Done.", status: "done" }]], ends: true },
+    { name: "result and saves", calls: [["write_file", {}], ["ingest_memory", {}], ["remind_me", {}], ["send_message", { to: "ankur", content: "Done.", status: "done" }]], ends: true },
     { name: "a steer", calls: [["steer_browser", { message: "read D2L" }]], ends: true },
     { name: "two steers and a message", calls: [["steer_browser", { message: "a" }], ["steer_terminal", { message: "b" }], ["send_message", { to: "ankur", content: "Reading." }]], ends: true },
     { name: "an ingest alone", calls: [["ingest_memory", { text: "x" }]], ends: false },

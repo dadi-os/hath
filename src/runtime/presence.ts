@@ -102,10 +102,17 @@ export const TOOL_ACTIVITY: Record<string, (input: Input) => string> = {
   spawn_agent: (input) => `Creating ${arg(input, "id") ?? "an agent"}`,
   manage_agent: (input) => `${input.retired === false ? "Reactivating" : "Retiring"} ${arg(input, "agent_id") ?? "an agent"}`,
   modify_agent_prompt: (input) => `Updating ${arg(input, "agent_id") ?? "an agent"}`,
-  set_routine: (input) => (arg(input, "title") !== undefined ? `Setting routine “${arg(input, "title")}”` : "Setting a routine"),
-  end_routine: (input) => (arg(input, "title") !== undefined ? `Ending routine “${arg(input, "title")}”` : "Ending a routine"),
-  list_routines: () => "Checking routines",
-  remind_me: () => "Setting a reminder",
+  remind_me: (input) => {
+    const title = arg(input, "title");
+    switch (input.action) {
+      case "list":
+        return "Checking reminders";
+      case "cancel":
+        return title !== undefined ? `Cancelling reminder “${title}”` : "Cancelling a reminder";
+      default:
+        return title !== undefined ? `Setting reminder “${title}”` : "Setting a reminder";
+    }
+  },
   get_device: () => "Checking the house",
   control_device: () => "Controlling the house",
   yield: () => "Wrapping up",

@@ -1,18 +1,18 @@
 /**
  * The wake header: the top of every wake, rendered by hath with no model call. It says why the
  * agent woke and which job this is (who asked, their words, what the agent has done in it), then
- * shows the current time, then lists what the agent did in the last day across jobs. A routine's job shows the routine and its
- * procedure instead of a requester.
+ * shows the current time, then lists what the agent did in the last day across jobs. A job a
+ * reminder opened (fresh) shows the reminder and its note instead of a requester.
  */
 
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { routines } from "../db/schema.js";
+import { reminders } from "../db/schema.js";
 import type { JobLedger } from "../types/domain.js";
 import { activityBudgetChars, activityLine, activityRows, localTime } from "./activity.js";
 import { jobById } from "./jobs.js";
 import { jobLedger } from "./ledger.js";
-import { routineBlock } from "./routines.js";
+import { reminderBlock } from "./reminders.js";
 
 /** What the header reads. */
 export type HeaderDeps = {
@@ -68,10 +68,10 @@ export async function renderHeader(deps: HeaderDeps): Promise<string> {
   } else {
     const job = await jobById(deps.db, deps.jobId);
     const ledger = await jobLedger(deps.db, job);
-    if (job.routineId !== null) {
-      lines.push(`[Wake] ${reason} · job #${ledger.job} (routine, no requester)`);
-      const [routine] = await deps.db.select().from(routines).where(eq(routines.id, job.routineId));
-      lines.push(routine === undefined ? "This routine has been removed." : await routineBlock(deps.db, routine, job.id));
+    if (job.reminderId !== null) {
+      lines.push(`[Wake] ${reason} · job #${ledger.job} (your reminder, no requester)`);
+      const [reminder] = await deps.db.select().from(reminders).where(eq(reminders.id, job.reminderId));
+      lines.push(reminder === undefined ? "[Reminder] once, or since cancelled: its note is in the notice that woke you." : await reminderBlock(deps.db, reminder, job.id));
     } else if (job.requesterId === job.agentId) {
       lines.push(`[Wake] ${reason} · job #${ledger.job} (no requester)`);
     } else {

@@ -30,8 +30,6 @@ export const ACTION_TOOLS = new Set<string>([
   "write_file",
   "edit_file",
   CONTROL_DEVICE,
-  "set_routine",
-  "end_routine",
   "remind_me",
   SPAWN_AGENT,
   MANAGE_AGENT,

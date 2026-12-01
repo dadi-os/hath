@@ -278,8 +278,10 @@ test("the yield reminder fires for an agent's unanswered job with nothing pendin
   assert.equal(await yieldReminder(deps, "asked", job.id), null, "a background call wakes it");
   await handle.db.delete(pendingAsync);
 
-  await handle.db.insert(reminders).values({ id: "00000000-0000-4000-8000-0000000000e2", agentId: "asked", authorId: "asked", note: "later", runAt: new Date(Date.now() + 3_600_000) });
-  assert.equal(await yieldReminder(deps, "asked", job.id), null, "a reminder of its own wakes it");
+  await handle.db.insert(reminders).values({ id: "00000000-0000-4000-8000-0000000000e3", agentId: "asked", note: "a standing duty", nextRunAt: new Date(Date.now() + 3_600_000) });
+  assert.notEqual(await yieldReminder(deps, "asked", job.id), null, "a fresh-job reminder does not wake this job");
+  await handle.db.insert(reminders).values({ id: "00000000-0000-4000-8000-0000000000e2", agentId: "asked", jobId: job.id, note: "later", nextRunAt: new Date(Date.now() + 3_600_000) });
+  assert.equal(await yieldReminder(deps, "asked", job.id), null, "a reminder of its own on this job wakes it");
   await handle.db.delete(reminders);
 
   nas.listTasks = async () => {

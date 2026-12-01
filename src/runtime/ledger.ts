@@ -73,7 +73,11 @@ export async function jobLedger(db: Db, job: JobRow): Promise<JobLedger> {
     .from(agentActivity)
     .where(and(eq(agentActivity.jobId, job.id), eq(agentActivity.kind, "store")))
     .orderBy(asc(agentActivity.at));
-  const later = await db.select({ at: reminders.runAt }).from(reminders).where(eq(reminders.jobId, job.id)).orderBy(asc(reminders.runAt));
+  const later = await db
+    .select({ at: reminders.nextRunAt })
+    .from(reminders)
+    .where(and(eq(reminders.jobId, job.id), eq(reminders.active, true)))
+    .orderBy(asc(reminders.nextRunAt));
   return {
     job: job.openedSeq,
     requester: job.requesterId,

@@ -71,7 +71,8 @@ test("activity sentences come from the call's own arguments, one clipped line ea
   assert.equal(say("manage_agent", { agent_id: "old-thread", retired: true }), "Retiring old-thread");
   assert.equal(say("manage_agent", { agent_id: "old-thread", retired: false }), "Reactivating old-thread");
   assert.equal(say("web_search", { query: "x".repeat(100) }), `Searching the web for “${"x".repeat(59)}…”`);
-  assert.equal(say("set_routine", { title: "Morning brief", procedure: "p", at: "08:00" }), "Setting routine “Morning brief”");
+  assert.equal(say("remind_me", { title: "Morning brief", note: "p", every: { at: "08:00" } }), "Setting reminder “Morning brief”");
+  assert.equal(say("remind_me", { action: "list" }), "Checking reminders");
   assert.equal(say("yield", {}), "Wrapping up");
   assert.equal(say("made_up_tool", {}), null);
   assert.equal(say("read_file", null), "Reading a file");

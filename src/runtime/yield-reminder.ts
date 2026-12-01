@@ -5,7 +5,7 @@
  * once with a note naming the unanswered job (see loop.ts).
  */
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { formatISO } from "date-fns";
 import type { Db } from "../db/client.js";
 import { reminders } from "../db/schema.js";
@@ -26,10 +26,10 @@ export type YieldReminderDeps = {
 
 /**
  * yieldReminder is the note for `agentId`'s yield in job `jobId`, or null when it needs none:
- * the wake is on no job, the job is closed, parked, has no requester (a routine's) or has an
+ * the wake is on no job, the job is closed, parked, has no requester (a reminder's own run) or has an
  * answer-by time (Ankur's: the answer-by wakes the agent, see answer-by.ts), the
  * requester was told something, or something is pending that wakes the agent: an ask no one
- * answered, a helper task still working, a reminder of its own, or an async tool call
+ * answered, a helper task still working, a reminder of its own on this job, or an async tool call
  * still running. A Nas that cannot be read is an error.
  */
 export async function yieldReminder(deps: YieldReminderDeps, agentId: string, jobId: string | null): Promise<string | null> {
@@ -53,7 +53,11 @@ async function somethingWillWake(deps: YieldReminderDeps, agentId: string, jobId
   if ((await watchOf(deps.db, agentId)) !== undefined || (await hasPendingAsync(deps.db, agentId))) {
     return true;
   }
-  const later = await deps.db.select({ id: reminders.id }).from(reminders).where(eq(reminders.agentId, agentId)).limit(1);
+  const later = await deps.db
+    .select({ id: reminders.id })
+    .from(reminders)
+    .where(and(eq(reminders.agentId, agentId), eq(reminders.jobId, jobId), eq(reminders.active, true)))
+    .limit(1);
   if (later.length > 0) {
     return true;
   }

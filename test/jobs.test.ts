@@ -283,8 +283,8 @@ test("a routine's job closes when its run ends with nothing pending, and stays o
   const d = deps();
   const doneRow = await deliverAgentMessage(d, { fromAgentId: doneId, toAgentId: doneId, content: "Your routine fired.", notice: "routine" });
   const waitingRow = await deliverAgentMessage(d, { fromAgentId: waitingId, toAgentId: waitingId, content: "Your routine fired.", notice: "routine" });
-  const doneJob = await openRunJob(handle.db, { agentId: doneId, seq: doneRow.seq, routineId: null, requesterId: doneId });
-  const waitingJob = await openRunJob(handle.db, { agentId: waitingId, seq: waitingRow.seq, routineId: null, requesterId: waitingId });
+  const doneJob = await openRunJob(handle.db, { agentId: doneId, seq: doneRow.seq, reminderId: null, requesterId: doneId });
+  const waitingJob = await openRunJob(handle.db, { agentId: waitingId, seq: waitingRow.seq, reminderId: null, requesterId: waitingId });
   await noteSteer(handle.db, "task/browser/1", waitingId, waitingJob.id, "go");
 
   await settleWakeJobs(handle.db, nas, [], doneId, wakeThatCalled(["read_file", "yield"], doneJob.id));

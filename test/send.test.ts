@@ -95,7 +95,7 @@ test("a turn of text is the answer: one message marked done in a job that is owe
 
   assert.equal(await replyWithText({ ...ctx, jobId: null }, "thinking"), false, "no job, so only thought");
 
-  const [routine] = await handle.db.insert(jobs).values({ id: "00000000-0000-4000-8000-0000000000c1", requesterId: agentId, agentId, state: "open", openedSeq: 1, routineId: "00000000-0000-4000-8000-0000000000c2" }).returning();
+  const [routine] = await handle.db.insert(jobs).values({ id: "00000000-0000-4000-8000-0000000000c1", requesterId: agentId, agentId, state: "open", openedSeq: 1, reminderId: "00000000-0000-4000-8000-0000000000c2" }).returning();
   assert.equal(await replyWithText({ ...ctx, jobId: routine!.id }, "Checked; nothing new."), true, "a routine's text ends the wake");
   assert.equal((await handle.db.select().from(messages).where(and(eq(messages.fromAgentId, agentId), eq(messages.kind, "message")))).length, 1, "and reaches no one");
   const toRoutineRequester = await executeTool({ ...ctx, jobId: routine!.id }, send("send_message", { to: "requester", content: "x" }));

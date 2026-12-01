@@ -17,7 +17,7 @@ import { executeTool } from "../src/runtime/tools.js";
 import { TranscriptStore } from "../src/runtime/transcript.js";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
-import { agentLogs, agents, jobs, messages, routines, wakes } from "../src/db/schema.js";
+import { agentLogs, agents, jobs, messages, reminders, wakes } from "../src/db/schema.js";
 import { writeAgentLog } from "../src/db/logs.js";
 import {
   endTurn,
@@ -512,7 +512,7 @@ test("an agent's tools are the whole registry and the loop tools, with no grants
     transcript: new TranscriptStore(),
   });
   const names = ctx.tools.map((tool) => tool.name);
-  for (const held of [SEND_MESSAGE, LIST_AGENTS, "yield", "recall_memory", "ingest_memory", "steer_browser", "stop_task", "my_activity", "set_routine"]) {
+  for (const held of [SEND_MESSAGE, LIST_AGENTS, "yield", "recall_memory", "ingest_memory", "steer_browser", "stop_task", "my_activity", "remind_me"]) {
     assert.ok(names.includes(held), held);
   }
   for (const gone of ["steer_work", "queue_message", "schedule_message"]) {
@@ -578,9 +578,6 @@ test("spawn_agent requires system_prompt and a catalogue icon, and the child hol
       "get_messages",
       "web_search",
       "web_fetch",
-      "set_routine",
-      "end_routine",
-      "list_routines",
       "remind_me",
       "my_activity",
       "steer_browser",
@@ -879,7 +876,7 @@ test("an edit built from get_agent's prompt changes only the edited text", async
   assert.equal(row?.systemPrompt, edited);
 });
 
-test("as Dadi, set_routine fails without writing a row", async () => {
+test("as Dadi, remind_me fails without writing a row", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const targetId = await insertAgent(handle.db, {
     name: "sched-target",
@@ -894,16 +891,16 @@ test("as Dadi, set_routine fails without writing a row", async () => {
     config,
     log: silentLog,
   });
-  const before = await handle.db.select().from(routines);
+  const before = await handle.db.select().from(reminders);
   const result = await executeTool(runtime.toolContext(null, "agent"), {
     type: "tool_use",
     id: "dadi-sched",
-    name: "set_routine",
-    input: { title: "later", procedure: `check on ${targetId}`, at: "07:00" },
+    name: "remind_me",
+    input: { title: "later", note: `check on ${targetId}`, every: { at: "07:00" } },
   });
   assert.equal(result.isError, true);
   assert.match(result.content, /agent identity/);
-  const after = await handle.db.select().from(routines);
+  const after = await handle.db.select().from(reminders);
   assert.equal(after.length, before.length);
 });
 
@@ -968,9 +965,6 @@ test("an agent holds the whole registry in a fixed order, and list_agents among 
     "get_messages",
     "web_search",
     "web_fetch",
-    "set_routine",
-    "end_routine",
-    "list_routines",
     "remind_me",
     "my_activity",
     "steer_browser",

@@ -48,7 +48,7 @@ test("deleting an agent deletes its subtree and every row naming it", async () =
     { id: randomUUID(), fromAgentId: grandchild, toAgentId: null, content: "to Ankur" },
     { id: randomUUID(), fromAgentId: null, toAgentId: bystander, content: "kept" },
   ]);
-  await handle.db.insert(reminders).values({ id: randomUUID(), agentId: grandchild, authorId: bystander, note: "later", runAt: new Date() });
+  await handle.db.insert(reminders).values({ id: randomUUID(), agentId: grandchild, note: "later", nextRunAt: new Date() });
 
   await handle.db.delete(agents).where(eq(agents.id, manager));
 

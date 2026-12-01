@@ -1,15 +1,17 @@
-/** Map Drizzle agent/log/routine rows to API snake_case records. */
+/** Map Drizzle agent/log/reminder rows to API snake_case records. */
 
+import { format } from "date-fns";
 import { z } from "zod";
-import type { AgentLogRow, AgentRow, MessageRow, ReminderRow, RoutineRow } from "./db/schema.js";
+import type { AgentLogRow, AgentRow, MessageRow, ReminderRow } from "./db/schema.js";
+import { recurrenceKind } from "./runtime/reminders.js";
 import type {
   AgentRecord,
+  LegacyReminderRecord,
   LogEvent,
   LogRecord,
   MessageRecord,
   ReminderRecord,
   RoutineRecord,
-  Weekday,
   WakeEntry,
   WakeOutcome,
   WakeToolCall,
@@ -51,14 +53,52 @@ export function toLogRecord(row: AgentLogRow): LogRecord {
   };
 }
 
-export function toRoutineRecord(row: RoutineRow): RoutineRecord {
+/** toReminderRecord is a reminder as GET /agents/:id/reminders returns it. */
+export function toReminderRecord(row: ReminderRow): ReminderRecord {
+  const recurrence = row.recurrence;
   return {
     id: row.id,
     agent_id: row.agentId,
     title: row.title,
-    procedure: row.procedure,
-    at: row.atLocal,
-    days: row.days as Weekday[] | null,
+    note: row.note,
+    next_run_at: row.nextRunAt.toISOString(),
+    recurrence:
+      recurrence === null
+        ? null
+        : {
+            kind: recurrenceKind(recurrence),
+            at_local: recurrence.times,
+            days: recurrence.days,
+            month_days: recurrence.month_days,
+            every_minutes: recurrence.every_minutes,
+            between: recurrence.between,
+            until: recurrence.until,
+            max_runs: recurrence.max_runs,
+            offset_minutes: recurrence.offset_minutes ?? 0,
+          },
+    runs: row.runs,
+    job_id: row.jobId,
+    last_run_at: row.lastRunAt?.toISOString() ?? null,
+    last_job_id: row.lastJobId,
+    active: row.active,
+    created_at: row.createdAt.toISOString(),
+  };
+}
+
+/**
+ * DEPRECATED compat: a recurring reminder in the routine shape the clients built before
+ * unification read. `title` falls back to the note's first line; `at` is the one time of day, or
+ * the local time of the next run when there are several or it is an interval.
+ */
+export function toRoutineRecord(row: ReminderRow): RoutineRecord {
+  const times = row.recurrence?.times ?? null;
+  return {
+    id: row.id,
+    agent_id: row.agentId,
+    title: row.title ?? (row.note.split("\n")[0] ?? "").slice(0, 60),
+    procedure: row.note,
+    at: times !== null && times.length === 1 ? times[0]! : format(row.nextRunAt, "HH:mm"),
+    days: row.recurrence?.days ?? null,
     next_run_at: row.nextRunAt.toISOString(),
     last_run_at: row.lastRunAt?.toISOString() ?? null,
     last_job_id: row.lastJobId,
@@ -67,8 +107,9 @@ export function toRoutineRecord(row: RoutineRow): RoutineRecord {
   };
 }
 
-export function toReminderRecord(row: ReminderRow): ReminderRecord {
-  return { id: row.id, agent_id: row.agentId, job_id: row.jobId, note: row.note, run_at: row.runAt.toISOString() };
+/** DEPRECATED compat: a one-shot reminder in the shape the clients built before unification read. */
+export function toLegacyReminderRecord(row: ReminderRow): LegacyReminderRecord {
+  return { id: row.id, agent_id: row.agentId, job_id: row.jobId, note: row.note, run_at: row.nextRunAt.toISOString() };
 }
 
 /** The most characters of one tool result a wake detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */

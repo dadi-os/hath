@@ -1,13 +1,13 @@
 /**
- * Which job a message, report, reminder or routine firing belongs to, decided by hath with no
+ * Which job a message, report or reminder firing belongs to, decided by hath with no
  * model call. For a message that reaches an agent, in this order:
  *
  * 1. From the requester of one of its open jobs: that job.
  * 2. From an agent it asked in job J (the ask's own `job_id`): J. An ask is a message the agent
  *    sent that did not answer the sender's job.
  * 3. A helper report: the job its task was last steered in (`helper_steers`).
- * 4. A reminder, a wait timeout or an async result: the job it was made in (the caller passes it).
- * 5. A routine firing: a new job with no requester (`openRoutineJob`).
+ * 4. A reminder with a job, a wait timeout or an async result: the job it was made in (the caller passes it).
+ * 5. A reminder with no job: a new job with no requester (`openRunJob`).
  * 6. Anything else: a new job whose requester is the sender.
  *
  * A reply to a message the agent sent before messages carried jobs belongs to no job, as a reply
@@ -116,12 +116,12 @@ export async function noteSteer(db: Db, task: string, agentId: string, jobId: st
 
 /**
  * openRunJob opens a job of `agentId` at message `seq` with no requester of its own: the
- * agent itself is the requester, so nobody is waiting on an answer. `routineId` marks a
- * routine's run.
+ * agent itself is the requester, so nobody is waiting on an answer. `reminderId` marks the
+ * reminder whose firing opened it.
  */
 export async function openRunJob(
   db: Db,
-  args: { agentId: string; seq: number; routineId: string | null; requesterId: string },
+  args: { agentId: string; seq: number; reminderId: string | null; requesterId: string },
 ): Promise<JobRow> {
   const [created] = await db
     .insert(jobs)
@@ -131,7 +131,7 @@ export async function openRunJob(
       agentId: args.agentId,
       state: "open",
       openedSeq: args.seq,
-      routineId: args.routineId,
+      reminderId: args.reminderId,
     })
     .returning();
   if (created === undefined) {

@@ -118,7 +118,7 @@ export async function runSend(ctx: ToolContext, raw: unknown): Promise<ToolExecR
 /**
  * replyWithText is what happens to a turn of text and no tool call, as the agent's answer: in a job
  * whose requester has no answer yet (the job is open), the text goes to the requester as a message
- * marked done; in a routine or any job nobody asked, it ends the wake silently. True when the text
+ * marked done; in a reminder's fresh job or any job nobody asked, it ends the wake silently. True when the text
  * was taken either way, false when it is only thought (no job, or the requester already has an
  * answer or a question).
  */

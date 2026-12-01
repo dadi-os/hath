@@ -1,10 +1,7 @@
 import type { ToolDefinition } from "./types.js";
 import { spawnAgent } from "./hath/spawn-agent.js";
 import { getAgent } from "./hath/get-agent.js";
-import { setRoutine } from "./hath/set-routine.js";
-import { endRoutine } from "./hath/end-routine.js";
-import { listRoutines } from "./hath/list-routines.js";
-import { remindMe } from "./hath/remind-me.js";
+import { remindMe } from "./hath/reminders.js";
 import { myActivity } from "./hath/my-activity.js";
 import { getLogs as hathGetLogs } from "./hath/get-logs.js";
 import { getMessages } from "./hath/get-messages.js";
@@ -29,9 +26,6 @@ const definitions = [
   getMessages,
   webSearch,
   webFetch,
-  setRoutine,
-  endRoutine,
-  listRoutines,
   remindMe,
   myActivity,
   steerBrowser,

@@ -144,7 +144,73 @@ export type LogRecord = {
   created_at: string;
 };
 
-/** API shape for a routines row: an agent's own standing duty. */
+/**
+ * How a recurring reminder repeats, as stored (see runtime/reminders.ts). Wall-clock fields are the
+ * box's zone. Either `times` (with `days` or `month_days` to narrow the days) or `every_minutes`
+ * (elapsed time from the previous run, anchored on `next_run_at`, optionally only on `days`) is set;
+ * `every_minutes` with `between` is stored with the expanded `times` too, so it keeps wall time.
+ */
+export type Recurrence = {
+  /** Local times of day, `HH:MM`, sorted; null for a plain interval. */
+  times: string[] | null;
+  /** Weekdays it runs on; null is every day. */
+  days: Weekday[] | null;
+  /** Days of the month (1–31) it runs on; a day past a month's end runs on its last day. */
+  month_days: number[] | null;
+  /** Minutes between runs, for an interval; null otherwise. */
+  every_minutes: number | null;
+  /** The local window an interval runs in, `HH:MM` both, from before to. */
+  between: { from: string; to: string } | null;
+  /** The last instant it may run at (ISO); null runs on. */
+  until: string | null;
+  /** How many runs in all; null runs on. */
+  max_runs: number | null;
+  /** The spread asked for, in minutes: each run lands `offset_minutes` after its listed time. Absent is none. */
+  jitter_minutes?: number;
+  /** This reminder's fixed offset in [0, jitter_minutes], drawn once when it is set. */
+  offset_minutes?: number;
+};
+
+/** The kind of a recurrence as the API names it. */
+export type RecurrenceKind = "daily" | "weekly" | "monthly" | "interval";
+
+/** API shape for a reminder (GET /agents/:id/reminders). */
+export type ReminderRecord = {
+  id: string;
+  agent_id: string;
+  /** The agent's handle for it, unique among its reminders; null when it gave none. */
+  title: string | null;
+  /** What to do when it fires, written by the agent for itself. */
+  note: string;
+  next_run_at: string;
+  /** Null for a one-shot. */
+  recurrence: {
+    kind: RecurrenceKind;
+    /** Local times of day, `HH:MM`; null for a plain interval. */
+    at_local: string[] | null;
+    days: Weekday[] | null;
+    month_days: number[] | null;
+    every_minutes: number | null;
+    between: { from: string; to: string } | null;
+    until: string | null;
+    max_runs: number | null;
+    /** Minutes each run lands after its listed time (a fixed spread); 0 when none. */
+    offset_minutes: number;
+  } | null;
+  /** How many times it has fired. */
+  runs: number;
+  /** The job each firing continues; null when each firing opens a fresh job. */
+  job_id: string | null;
+  last_run_at: string | null;
+  last_job_id: string | null;
+  active: boolean;
+  created_at: string;
+};
+
+/**
+ * DEPRECATED compat shape (GET /agents/:id/routines `routines`): a recurring reminder as the
+ * clients built before unification read it. Removed once Thaali and Khisso read /reminders.
+ */
 export type RoutineRecord = {
   id: string;
   agent_id: string;
@@ -161,8 +227,8 @@ export type RoutineRecord = {
   created_at: string;
 };
 
-/** API shape for a reminders row: a later step of a job. */
-export type ReminderRecord = {
+/** DEPRECATED compat shape (GET /agents/:id/routines `reminders`): a one-shot reminder; see RoutineRecord. */
+export type LegacyReminderRecord = {
   id: string;
   agent_id: string;
   job_id: string | null;

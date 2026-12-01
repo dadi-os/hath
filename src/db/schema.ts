@@ -5,6 +5,7 @@ import {
   boolean,
   check,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -15,7 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { AgentIcon } from "../agent-icon.js";
-import type { ActivityKind, JobState, MessageStatus, MessageKind, WakeReasonKind } from "../types/domain.js";
+import type { ActivityKind, JobState, MessageStatus, MessageKind, Recurrence, WakeReasonKind } from "../types/domain.js";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -178,7 +179,8 @@ export const threadReads = pgTable("thread_reads", {
  *   that outlived its job.
  * - `state`: `open`, `needs_input` while the agent's question waits on the requester, then
  *   `done`, `blocked`, `stopped`, or `noop` for a message that needed no work.
- * - `routine_id`: the routine whose firing opened the job; null on every other.
+ * - `routine_id`: the reminder whose firing opened the job as a fresh job with no requester (see
+ *   `reminders`); null on every other. The column keeps its old name until the legacy tables go.
  * - `answer_by`: when Ankur's answer is due; null on every job that is not his.
  * - `question_seq`: the agent's open `needs_input` message, cleared by the requester's next message.
  * - `opened_seq` is also the job's number in the wake header.
@@ -195,7 +197,7 @@ export const jobs = pgTable(
     openedSeq: bigint("opened_seq", { mode: "number" }).notNull(),
     questionSeq: bigint("question_seq", { mode: "number" }),
     closedSeq: bigint("closed_seq", { mode: "number" }),
-    routineId: uuid("routine_id"),
+    reminderId: uuid("routine_id"),
     answerBy: timestamptz("answer_by"),
     /** When hath told the agent that its answer time passed with the job still open; null until it does (see runtime/answer-by.ts). */
     answerNoticedAt: timestamptz("answer_noticed_at"),
@@ -222,62 +224,70 @@ export const jobs = pgTable(
 );
 
 /**
- * An agent's own standing duty (see runtime/routines.ts). `at_local` is the wall-clock time
- * of day in the box's zone and `days` the weekdays it runs on (null is every day);
- * `next_run_at` is the ticker's cursor. A routine has an owner and no recipient: nobody sends
- * it. `set_up_by` names the agent that set up a routine for its owner before routines were
- * owned (the data migration); the first firing says so, then clears it.
+ * DEPRECATED: the routines table before reminders were unified (migration 0029). Nothing reads or
+ * writes it but the one-off `src/db/unify-reminders.ts`, which copies its rows into `reminders`,
+ * and the old scheduled-message conversion; migration 0036 drops it.
  */
-export const routines = pgTable(
-  "routines",
+export const legacyRoutines = pgTable("routines", {
+  id: uuid("id").primaryKey(),
+  agentId: text("agent_id").notNull(),
+  title: text("title").notNull(),
+  procedure: text("procedure").notNull(),
+  atLocal: text("at_local").notNull(),
+  days: text("days").array(),
+  nextRunAt: timestamptz("next_run_at").notNull(),
+  lastRunAt: timestamptz("last_run_at"),
+  lastJobId: uuid("last_job_id"),
+  active: boolean("active").notNull(),
+  setUpBy: text("set_up_by"),
+  createdAt: timestamptz("created_at").notNull().defaultNow(),
+});
+
+/** DEPRECATED: the one-shot reminders table before unification (migration 0029); see `legacyRoutines`. */
+export const legacyReminders = pgTable("reminders", {
+  id: uuid("id").primaryKey(),
+  agentId: text("agent_id").notNull(),
+  jobId: uuid("job_id"),
+  authorId: text("author_id"),
+  note: text("note").notNull(),
+  runAt: timestamptz("run_at").notNull(),
+});
+
+/**
+ * A reminder: an agent's own later wake (see runtime/reminders.ts). One-shot when `recurrence` is
+ * null (the row is deleted when it fires), recurring otherwise (`next_run_at` moves on; the row
+ * goes inactive when `until` or `max_runs` ends it, or when it is cancelled). `job_id` set means
+ * each firing continues that job; null means each firing opens a fresh job with no requester
+ * (`jobs.routine_id` names the reminder) and closes the previous run's (`last_job_id`).
+ * `title` is the agent's handle, unique among its reminders. The table is `reminders_v2` while
+ * the legacy `routines` and `reminders` tables still exist; migration 0036 renames it `reminders`.
+ */
+export const reminders = pgTable(
+  "reminders_v2",
   {
     id: uuid("id").primaryKey(),
     agentId: text("agent_id")
       .notNull()
       .references(() => agents.id, { onDelete: "cascade" }),
-    title: text("title").notNull(),
-    procedure: text("procedure").notNull(),
-    atLocal: text("at_local").notNull(),
-    days: text("days").array(),
+    title: text("title"),
+    /** What to do when it fires, written by the agent for itself. */
+    note: text("note").notNull(),
+    recurrence: jsonb("recurrence").$type<Recurrence>(),
+    /** How many times it has fired. */
+    runs: integer("runs").notNull().default(0),
+    jobId: uuid("job_id").references(() => jobs.id, { onDelete: "cascade" }),
     nextRunAt: timestamptz("next_run_at").notNull(),
     lastRunAt: timestamptz("last_run_at"),
     lastJobId: uuid("last_job_id"),
-    active: boolean("active").notNull(),
-    setUpBy: text("set_up_by").references(() => agents.id, { onDelete: "set null" }),
+    active: boolean("active").notNull().default(true),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("routines_agent_title_idx").on(table.agentId, table.title),
-    index("routines_next_run_at_idx").on(table.nextRunAt),
-    check("routines_at_local_check", sql`${table.atLocal} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
-    check(
-      "routines_days_check",
-      sql`${table.days} IS NULL OR (cardinality(${table.days}) >= 1 AND ${table.days} <@ ARRAY['mon','tue','wed','thu','fri','sat','sun']::text[])`,
-    ),
-  ],
-);
-
-/**
- * A later step of a job: a one-shot that fires into its job at `run_at`. The row is deleted
- * when it fires. `job_id` is null only on a row the data migration made from a one-shot
- * scheduled message, which had no job: its firing opens one, with `author_id` as requester.
- */
-export const reminders = pgTable(
-  "reminders",
-  {
-    id: uuid("id").primaryKey(),
-    agentId: text("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "cascade" }),
-    jobId: uuid("job_id").references(() => jobs.id, { onDelete: "cascade" }),
-    authorId: text("author_id").references(() => agents.id, { onDelete: "cascade" }),
-    note: text("note").notNull(),
-    runAt: timestamptz("run_at").notNull(),
-  },
-  (table) => [
-    index("reminders_run_at_idx").on(table.runAt),
-    index("reminders_job_id_idx").on(table.jobId),
-    check("reminders_job_or_author_check", sql`${table.jobId} IS NOT NULL OR ${table.authorId} IS NOT NULL`),
+    uniqueIndex("reminders_v2_agent_title_idx").on(table.agentId, table.title).where(sql`${table.title} IS NOT NULL`),
+    index("reminders_v2_next_run_at_idx").on(table.nextRunAt).where(sql`${table.active}`),
+    index("reminders_v2_job_id_idx").on(table.jobId),
+    check("reminders_v2_title_check", sql`${table.title} IS NULL OR length(${table.title}) > 0`),
+    check("reminders_v2_runs_check", sql`${table.runs} >= 0`),
   ],
 );
 
@@ -371,7 +381,6 @@ export const watches = pgTable("watches", {
 export type AgentRow = typeof agents.$inferSelect;
 export type AgentLogRow = typeof agentLogs.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
-export type RoutineRow = typeof routines.$inferSelect;
 export type ReminderRow = typeof reminders.$inferSelect;
 export type ActivityRow = typeof agentActivity.$inferSelect;
 export type JobRow = typeof jobs.$inferSelect;

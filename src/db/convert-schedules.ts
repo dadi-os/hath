@@ -5,13 +5,14 @@
  * went to another agent keeps its author in `set_up_by`, for the one-time line of its first
  * firing. A one-shot row becomes a reminder of its recipient with the author on it, which opens
  * a job when it fires. Rows keep their next fire time. The table is copied to
- * `scheduled_messages_backup_20261114` and dropped.
+ * `scheduled_messages_backup_20261114` and dropped. It writes the legacy tables, which
+ * `unify-reminders.ts` copies into `reminders`; it goes with them in migration 0036.
  */
 
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { Db } from "./client.js";
-import { reminders, routines } from "./schema.js";
+import { legacyReminders as reminders, legacyRoutines as routines } from "./schema.js";
 import type { Weekday } from "../types/domain.js";
 
 /** A legacy row; its times are ISO strings, since the driver hands timestamps back as the database wrote them. */
