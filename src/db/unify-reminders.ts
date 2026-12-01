@@ -150,7 +150,7 @@ export async function verifyUnification(db: Db): Promise<{ checked: number; move
       ["agent", row.agentId === routine.agentId],
       ["title", row.title === routine.title],
       ["note", row.note === routine.procedure],
-      ["recurrence", JSON.stringify(row.recurrence) === JSON.stringify(recurrence)],
+      ["recurrence", sameRecurrence(row.recurrence, recurrence)],
       ["created_at", same(row.createdAt, routine.createdAt)],
       ["job", row.jobId === null],
     ];
@@ -193,6 +193,12 @@ export async function verifyUnification(db: Db): Promise<{ checked: number; move
     }
   }
   return { checked: routines.length + oneShots.length, movedOn, problems };
+}
+
+/** True when two recurrences hold the same values; jsonb does not keep key order. */
+function sameRecurrence(a: Recurrence | null, b: Recurrence): boolean {
+  const sorted = (value: Recurrence | null) => (value === null ? "null" : JSON.stringify(Object.fromEntries(Object.entries(value).sort(([x], [y]) => x.localeCompare(y)))));
+  return sorted(a) === sorted(b);
 }
 
 function hash(text: string): string {

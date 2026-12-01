@@ -63,7 +63,7 @@ For example:
 - Every 2 hours until 10 PM: `{"title": "Queue check", "every": {"interval": "2h", "until": "22:00"}, "note": "…"}`
 - Three follow-ups 20 minutes apart: `{"title": "Code mail", "every": {"interval": "20m", "max_runs": 3}, "job": "continue", "note": "…"}`
 - Snooze: `{"action": "snooze", "title": "Email triage", "in": "30m"}`
-- Cancel: `{"action": "cancel", "title": "Email triage"}`, or a family with `title_prefix`; `{"action": "list"}` shows yours.
+- Cancel: `{"action": "cancel", "title": "Email triage"}`, or a family: `{"action": "cancel", "title_prefix": "x-post-"}`; `{"action": "list"}` shows yours.
 
 **Stops.** A stop or an objection from a requester ends that job now:
 
