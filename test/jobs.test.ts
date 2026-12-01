@@ -274,15 +274,15 @@ test("a wake that only yielded closes an agent's job as noop; Ankur's job, and o
   assert.deepEqual((await jobsOf(ankursId)).map((row) => row.state), ["open"], "the answer-by timer is the backstop for an answer he is owed");
 });
 
-test("a routine's job closes when its run ends with nothing pending, and stays open while a helper it steered works", async () => {
+test("a reminder's fresh job closes when its run ends with nothing pending, and stays open while a helper it steered works", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  const doneId = await insertAgent(handle.db, { id: "routine-done", systemPrompt: "agent" });
-  const waitingId = await insertAgent(handle.db, { id: "routine-waiting", systemPrompt: "agent" });
+  const doneId = await insertAgent(handle.db, { id: "reminder-done", systemPrompt: "agent" });
+  const waitingId = await insertAgent(handle.db, { id: "reminder-waiting", systemPrompt: "agent" });
   const nas = mockNas({});
   await nas.startTask("browser", { agent_id: waitingId, message: "go" });
   const d = deps();
-  const doneRow = await deliverAgentMessage(d, { fromAgentId: doneId, toAgentId: doneId, content: "Your routine fired.", notice: "routine" });
-  const waitingRow = await deliverAgentMessage(d, { fromAgentId: waitingId, toAgentId: waitingId, content: "Your routine fired.", notice: "routine" });
+  const doneRow = await deliverAgentMessage(d, { fromAgentId: doneId, toAgentId: doneId, content: "Your reminder fired.", notice: "reminder" });
+  const waitingRow = await deliverAgentMessage(d, { fromAgentId: waitingId, toAgentId: waitingId, content: "Your reminder fired.", notice: "reminder" });
   const doneJob = await openRunJob(handle.db, { agentId: doneId, seq: doneRow.seq, reminderId: null, requesterId: doneId });
   const waitingJob = await openRunJob(handle.db, { agentId: waitingId, seq: waitingRow.seq, reminderId: null, requesterId: waitingId });
   await noteSteer(handle.db, "task/browser/1", waitingId, waitingJob.id, "go");

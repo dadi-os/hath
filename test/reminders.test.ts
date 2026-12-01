@@ -3,8 +3,7 @@ import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
-import { jobs, legacyReminders, legacyRoutines, messages, reminders } from "../src/db/schema.js";
-import { applyUnification, planUnification, verifyUnification } from "../src/db/unify-reminders.js";
+import { jobs, messages, reminders } from "../src/db/schema.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { deliverUserMessage } from "../src/runtime/deliver.js";
 import { executeTool } from "../src/runtime/tools.js";
@@ -301,39 +300,6 @@ test("GET /agents/:id/reminders is one list; the compat GET /agents/:id/routines
   assert.equal((await handle.db.select().from(reminders)).length, 0);
   await runtime.waitUntilIdle();
   await app.close();
-});
-
-test("the unification copies legacy routines and reminders with their ids and instants, idempotently, and refuses an authored reminder", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "legacy-agent", systemPrompt: "agent" });
-  const { runtime } = harness();
-  const { job } = await inJob(runtime, agentId);
-  const next = new Date("2030-01-07T12:00:00Z");
-  await handle.db.insert(legacyRoutines).values([
-    { id: "00000000-0000-4000-8000-0000000000c1", agentId, title: "Weekly RCPD check", procedure: "Read AccessMSU.", atLocal: "09:00", days: ["thu"], nextRunAt: next, lastRunAt: new Date("2029-12-31T14:00:00Z"), lastJobId: job.id, active: true, createdAt: new Date("2026-11-21T19:31:21Z") },
-    { id: "00000000-0000-4000-8000-0000000000c2", agentId, title: "Evening message", procedure: "Send it.", atLocal: "21:00", days: null, nextRunAt: next, active: false },
-  ]);
-  await handle.db.insert(legacyReminders).values({ id: "00000000-0000-4000-8000-0000000000c3", agentId, jobId: job.id, note: "Check the mail.", runAt: next });
-
-  const plan = await planUnification(handle.db);
-  assert.deepEqual(plan.map((entry) => [entry.source, entry.status]), [["routine", "new"], ["routine", "new"], ["reminder", "new"]]);
-  assert.equal((await handle.db.select().from(reminders)).length, 0, "a dry run writes nothing");
-  assert.deepEqual(await applyUnification(handle.db), { written: 3, present: 0 });
-  assert.deepEqual(await applyUnification(handle.db), { written: 0, present: 3 }, "a rerun writes nothing");
-
-  const [weekly] = await handle.db.select().from(reminders).where(eq(reminders.id, "00000000-0000-4000-8000-0000000000c1"));
-  assert.deepEqual([weekly?.title, weekly?.note, weekly?.recurrence?.times, weekly?.recurrence?.days, weekly?.nextRunAt.toISOString(), weekly?.lastJobId, weekly?.jobId, weekly?.createdAt.toISOString()], [
-    "Weekly RCPD check", "Read AccessMSU.", ["09:00"], ["thu"], next.toISOString(), job.id, null, "2026-11-21T19:31:21.000Z",
-  ]);
-  const [oneShot] = await handle.db.select().from(reminders).where(eq(reminders.id, "00000000-0000-4000-8000-0000000000c3"));
-  assert.deepEqual([oneShot?.recurrence, oneShot?.jobId, oneShot?.nextRunAt.toISOString()], [null, job.id, next.toISOString()]);
-  assert.equal((await handle.db.select().from(reminders).where(eq(reminders.id, "00000000-0000-4000-8000-0000000000c2")))[0]?.active, false);
-  assert.deepEqual((await verifyUnification(handle.db)).problems, []);
-  assert.equal((await handle.db.select().from(legacyRoutines)).length, 2, "the legacy tables are only read");
-
-  await handle.db.insert(legacyReminders).values({ id: "00000000-0000-4000-8000-0000000000c4", agentId, authorId: agentId, note: "authored", runAt: next });
-  await assert.rejects(applyUnification(handle.db), /author_id legacy-agent cannot be expressed/);
-  await runtime.waitUntilIdle();
 });
 
 test("remind_me's schema is the agent's manual: one tool with an action, when, note, title, id and job, and every's fields", () => {

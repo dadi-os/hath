@@ -14,7 +14,7 @@ import { format, formatISO } from "date-fns";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agentActivity, jobs, type ReminderRow } from "../db/schema.js";
-import { WEEKDAYS, type Recurrence, type RecurrenceKind, type Weekday } from "../types/domain.js";
+import { WEEKDAYS, type Recurrence, type RecurrenceKind, type ReminderErrorCode, type Weekday } from "../types/domain.js";
 import { localTime } from "./activity.js";
 
 const WEEKDAY_OF_INDEX: readonly Weekday[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -27,8 +27,15 @@ export const MIN_INTERVAL_MINUTES = 5;
 /** How far ahead one reminder may be set: a year. */
 export const MAX_AHEAD_MS = 366 * 24 * 3_600_000;
 
-/** A reading of what the agent wrote failed: the message says what to write instead. */
-export class WhenError extends Error {}
+/** A remind_me call that cannot be done: `code` is stable for logs, the message teaches the right call. */
+export class ReminderError extends Error {
+  constructor(
+    readonly code: ReminderErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 const UNIT_MINUTES: Record<string, number> = {
   m: 1, min: 1, mins: 1, minute: 1, minutes: 1,
@@ -44,7 +51,7 @@ const UNIT_MINUTES: Record<string, number> = {
 export function parseDuration(value: string | number, field: string): number {
   if (typeof value === "number") {
     if (!Number.isFinite(value) || value <= 0) {
-      throw new WhenError(`${field} must be a positive number of minutes or a duration like "10m", "2h", "1h30m", "1d"`);
+      throw new ReminderError("invalid_when", `${field} must be a positive number of minutes or a duration like "10m", "2h", "1h30m", "1d"`);
     }
     return Math.round(value);
   }
@@ -53,19 +60,19 @@ export function parseDuration(value: string | number, field: string): number {
     return parseDuration(Number(text), field);
   }
   if (!/^(\d+(\.\d+)?[a-z]+)+$/.test(text)) {
-    throw new WhenError(`${field} "${value}" is not a duration: write "10m", "2h", "1h30m", "1d", "1w" or a number of minutes`);
+    throw new ReminderError("invalid_when", `${field} "${value}" is not a duration: write "10m", "2h", "1h30m", "1d", "1w" or a number of minutes`);
   }
   const parts = [...text.matchAll(/(\d+(?:\.\d+)?)([a-z]+)/g)];
   let minutes = 0;
   for (const [, amount, unit] of parts) {
     const per = UNIT_MINUTES[unit!];
     if (per === undefined) {
-      throw new WhenError(`${field} "${value}" has an unknown unit "${unit}": use m, h, d or w`);
+      throw new ReminderError("invalid_when", `${field} "${value}" has an unknown unit "${unit}": use m, h, d or w`);
     }
     minutes += Number(amount) * per;
   }
   if (minutes < 1) {
-    throw new WhenError(`${field} must be at least one minute`);
+    throw new ReminderError("invalid_when", `${field} must be at least one minute`);
   }
   return Math.round(minutes);
 }
@@ -74,7 +81,7 @@ export function parseDuration(value: string | number, field: string): number {
 export function parseTimeOfDay(value: string, field: string): string {
   const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
   if (match === null) {
-    throw new WhenError(`${field} "${value}" is not a time of day: write 24-hour "HH:MM", such as "08:00" or "18:30"`);
+    throw new ReminderError("invalid_when", `${field} "${value}" is not a time of day: write 24-hour "HH:MM", such as "08:00" or "18:30"`);
   }
   return `${match[1]!.padStart(2, "0")}:${match[2]}`;
 }
@@ -101,7 +108,7 @@ export function resolveAt(value: string, now: Date, field = "at"): Date {
     const [, y, mo, d, h, mi, s] = local;
     const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s ?? 0), 0);
     if (at.getMonth() !== Number(mo) - 1 || at.getDate() !== Number(d)) {
-      throw new WhenError(`${field} "${value}" is not a real date`);
+      throw new ReminderError("invalid_when", `${field} "${value}" is not a real date`);
     }
     return at;
   }
@@ -111,7 +118,7 @@ export function resolveAt(value: string, now: Date, field = "at"): Date {
       return at;
     }
   }
-  throw new WhenError(
+  throw new ReminderError("invalid_when",
     `${field} "${value}" is not a time: write "HH:MM" for the next such local time ("18:00"), a local date and time ("2026-12-02T08:00"), or ISO 8601 with an offset ("2026-12-02T08:00:00-05:00"); for a delay use in ("10m")`,
   );
 }
@@ -132,14 +139,14 @@ export function parseDays(value: readonly string[] | string, field = "every.days
   for (const raw of list) {
     const day = raw.trim().toLowerCase().slice(0, 3) as Weekday;
     if (!(WEEKDAYS as readonly string[]).includes(day)) {
-      throw new WhenError(`${field} has "${raw}": use "weekdays", "weekends", or a list of mon, tue, wed, thu, fri, sat, sun`);
+      throw new ReminderError("invalid_cadence", `${field} has "${raw}": use "weekdays", "weekends", or a list of mon, tue, wed, thu, fri, sat, sun`);
     }
     if (!days.includes(day)) {
       days.push(day);
     }
   }
   if (days.length === 0) {
-    throw new WhenError(`${field} is empty: leave it out for every day`);
+    throw new ReminderError("invalid_cadence", `${field} is empty: leave it out for every day`);
   }
   return WEEKDAYS.filter((day) => days.includes(day));
 }
@@ -153,7 +160,7 @@ export function expandWindow(from: string, to: string, everyMinutes: number): st
   const start = minutesOf(from);
   const end = minutesOf(to);
   if (end <= start) {
-    throw new WhenError(`every.between must run forward within one day: from "${from}" is not before to "${to}"`);
+    throw new ReminderError("invalid_cadence", `every.between must run forward within one day: from "${from}" is not before to "${to}"`);
   }
   const times: string[] = [];
   for (let at = start; at <= end; at += everyMinutes) {

@@ -18,7 +18,7 @@ const input = z
 export const myActivity = defineTool({
   name: "my_activity",
   description:
-    "What an agent did, newest first: site reads, stores, recall digests, sends, routines, reminders and stops, each with the time and a short account. hath writes it from tool results. Use it to answer \"when did you last…\": a read of a site is a site_read row whose subject names the host. No row means it was not done, and you say so. Yours by default; pass agent_id to read another agent's. Returns { agent_id, activity: [{ at, kind, subject, digest, job }] }, [] when nothing matches.",
+    "What an agent did, newest first: site reads, stores, recall digests, sends, reminders and stops, each with the time and a short account. hath writes it from tool results. Use it to answer \"when did you last…\": a read of a site is a site_read row whose subject names the host. No row means it was not done, and you say so. Yours by default; pass agent_id to read another agent's. Returns { agent_id, activity: [{ at, kind, subject, digest, job }] }, [] when nothing matches.",
   input,
   inputSchema: {
     type: "object",

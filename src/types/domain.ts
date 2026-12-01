@@ -74,7 +74,7 @@ export type AgentWaiting = {
 export type JobLedger = {
   /** The job's number (its opening message's seq). */
   job: number;
-  /** Who asked: an agent id, or null for Ankur; the agent's own id for a routine run. */
+  /** Who asked: an agent id, or null for Ankur; the agent's own id for a reminder's fresh job. */
   requester: string | null;
   /** The opening message, clipped, and when it was written. */
   opened: { seq: number; at: string; content: string };
@@ -170,6 +170,19 @@ export type Recurrence = {
   /** This reminder's fixed offset in [0, jitter_minutes], drawn once when it is set. */
   offset_minutes?: number;
 };
+
+/** Why remind_me refused a call; logged on the tool result as `code`. */
+export type ReminderErrorCode =
+  | "invalid_request"
+  | "invalid_when"
+  | "invalid_cadence"
+  | "missing_when"
+  | "missing_note"
+  | "time_passed"
+  | "too_far"
+  | "no_job"
+  | "reminder_not_found"
+  | "title_taken";
 
 /** The kind of a recurrence as the API names it. */
 export type RecurrenceKind = "daily" | "weekly" | "monthly" | "interval";
@@ -345,12 +358,12 @@ export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
 /** Where a job stands: open, waiting on the requester's answer, or closed one of four ways. */
 export type JobState = "open" | "needs_input" | "done" | "blocked" | "noop" | "stopped";
 
-/** The weekdays a routine runs on. */
+/** The weekdays a recurring reminder runs on. */
 export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
 /** What an agent_activity row records (see runtime/activity.ts). */
-export const ACTIVITY_KINDS = ["site_read", "store", "recall_digest", "send", "routine", "reminder", "stop"] as const;
+export const ACTIVITY_KINDS = ["site_read", "store", "recall_digest", "send", "reminder", "stop"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 /**
@@ -364,7 +377,7 @@ export type WakeReasonKind = "message" | "schedule" | "recovery" | "steer" | "ma
 
 /**
  * The structured reason a wake is created with; `ref` is the sender agent id for `message`, the
- * routine or reminder id for `schedule`.
+ * reminder id for `schedule`.
  */
 export type WakeOrigin = {
   kind: WakeReasonKind;

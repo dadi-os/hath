@@ -253,6 +253,13 @@
       "when": 1793476800000,
       "tag": "0035_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1793563200000,
+      "tag": "0036_drop_legacy_reminders",
+      "breakpoints": true
     }
   ]
 }

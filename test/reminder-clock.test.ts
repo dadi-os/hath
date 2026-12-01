@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cadenceLabel, expandWindow, nextRunAfter, parseDays, parseDuration, parseTimeOfDay, recurrenceKind, resolveAt, WhenError } from "../src/runtime/reminders.js";
+import { cadenceLabel, expandWindow, nextRunAfter, parseDays, parseDuration, parseTimeOfDay, recurrenceKind, resolveAt, ReminderError } from "../src/runtime/reminders.js";
 import { recurrenceOf } from "../src/tools/hath/reminders.js";
 import { toLegacyReminderRecord, toReminderRecord, toRoutineRecord } from "../src/serialize.js";
 import type { ReminderRow } from "../src/db/schema.js";
@@ -28,7 +28,7 @@ test("a time of day is 24-hour HH:MM", () => {
   assert.equal(parseTimeOfDay("8:05", "every.at"), "08:05");
   assert.equal(parseTimeOfDay("18:30", "every.at"), "18:30");
   assert.throws(() => parseTimeOfDay("8am", "every.at"), /every.at "8am" is not a time of day: write 24-hour "HH:MM"/);
-  assert.throws(() => parseTimeOfDay("24:00", "every.at"), WhenError);
+  assert.throws(() => parseTimeOfDay("24:00", "every.at"), ReminderError);
 });
 
 test("at is the next such local time, a local date-time, or an instant with an offset", () => {

@@ -32,7 +32,7 @@ export const idParam = z.object({ id: agentIdSchema }).strict();
 /** Body of `POST /agents/:id/read`: the last message Ankur has read in that thread. */
 export const threadReadBody = z.object({ seq: z.number().int().positive() }).strict();
 
-/** Path params for one routine or reminder, addressed by its uuid. */
+/** Path params for one reminder, addressed by its uuid. */
 export const scheduleIdParam = z.object({ id: z.string().uuid() }).strict();
 
 /** An agent's or every agent's logs: the newest `limit` rows, optionally of one event. */

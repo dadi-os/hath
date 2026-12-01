@@ -23,7 +23,8 @@ export function localTime(at: Date): string {
   return format(at, "EEE MMM d h:mm a");
 }
 
-function clip(text: string, limit: number): string {
+/** clip is `text` on one line, cut to `limit` characters with an ellipsis. */
+export function clip(text: string, limit: number): string {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length <= limit ? line : `${line.slice(0, limit)}…`;
 }

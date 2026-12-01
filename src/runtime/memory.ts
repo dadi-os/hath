@@ -151,7 +151,7 @@ export async function runIngestMemory(ctx: ToolContext, raw: unknown): Promise<T
 
 /**
  * ankurJobText is Ankur's own words in the caller's job: every message from him in it, in
- * order, joined by blank lines; null when the job has none (a routine's, or an agent's).
+ * order, joined by blank lines; null when the job has none (a reminder's fresh job, or an agent's).
  * Yaad stores a task that closed before the text only when his words state the day.
  */
 async function ankurJobText(ctx: ToolContext): Promise<string | null> {

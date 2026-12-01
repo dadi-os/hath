@@ -4,7 +4,7 @@ One concept, one table, one agent tool. A **reminder** is an agent's own later w
 
 ## Model
 
-Table `reminders` (`reminders_v2` until migration 0036 drops the legacy `routines`/`reminders` and renames it):
+Table `reminders`:
 
 | column | meaning |
 | --- | --- |
@@ -14,12 +14,11 @@ Table `reminders` (`reminders_v2` until migration 0036 drops the legacy `routine
 | `note` | what to do when it fires, written by the agent for itself (was a routine's `procedure` or a reminder's `note`) |
 | `recurrence` jsonb | null for a one-shot; else `{times, days, month_days, every_minutes, between, until, max_runs, jitter_minutes?, offset_minutes?}` |
 | `runs` | how many times it has fired |
-| `job_id` | set: each firing continues that job (reopens a done/blocked job; dropped, and a cadence ended, if the job was stopped). null: each firing opens a fresh job with no requester (`jobs.routine_id` names the reminder) and closes the previous run's |
+| `job_id` | set: each firing continues that job (reopens a done/blocked job; dropped, and a cadence ended, if the job was stopped). null: each firing opens a fresh job with no requester (`jobs.reminder_id` names the reminder) and closes the previous run's |
 | `next_run_at`, `last_run_at`, `last_job_id`, `active`, `created_at` | as before |
 
-`author_id` is gone (no live row had it; nothing created it).
 
-**Firing** (scheduler tick, `[schedule].tick_seconds`): every active row with `next_run_at <= now` is taken in one transaction (`FOR UPDATE`), at most once. A one-shot is deleted; a cadence moves to its first run strictly after now, so a box outage fires it once, not once per missed run (an interval stays on its own grid), and goes inactive when `until` or `max_runs` ends it. Then each fires: retired or missing agent → logged (`schedule_target_unavailable`) and dropped. A firing that throws is logged (`reminder_fire_failed`) and does not stop the others.
+**Firing** (scheduler tick, `[schedule].tick_seconds`): every active row with `next_run_at <= now` is taken in one transaction (`FOR UPDATE`), at most once. A one-shot is deleted; a cadence moves to its first run strictly after now, so a box outage fires it once, not once per missed run (an interval stays on its own grid), and goes inactive when `until` or `max_runs` ends it. The same query joins the owner, so a retired agent's firing is logged (`schedule_target_unavailable`) and dropped without another read. A firing that throws is logged (`reminder_fire_failed`) and does not stop the others.
 
 **Clock**: local times are the box's zone (`TZ`). A daily/weekly/monthly time keeps its wall time across daylight saving (a time skipped in spring runs an hour later; a doubled time in autumn runs at its first occurrence); an interval keeps elapsed time. `month_days` 31 runs on a shorter month's last day. `every.between` with an interval expands to wall-clock times from `from` to `to`. `every.jitter` draws one fixed offset per reminder (0..jitter) so cadences that share a minute (seven 7 PM due checks) stop colliding on helper capacity.
 
@@ -43,7 +42,7 @@ Examples: `{in: "10m", note}` · `{at: "18:00", note}` · `{title: "Email triage
 
 Set returns `{id, title, cadence, next_run: "Wed Dec 2 8:00 AM (in 15h 20m)", next_run_at: "2026-12-02T08:00:00-05:00", job, changed}`. Errors say what to write instead.
 
-`set_routine`, `end_routine` and `list_routines` are gone; a call to one gets a teaching error naming the `remind_me` call (`RETIRED_TOOLS`, `src/runtime/tools.ts`). Remove those lines one release after 2026-12-01.
+Refusals carry a stable `code` in the tool_result log row (`invalid_request`, `invalid_when`, `invalid_cadence`, `missing_when`, `missing_note`, `time_passed`, `too_far`, `no_job`, `reminder_not_found`, `title_taken`) and a message that names the right call.
 
 ## HTTP API (for Thaali and Khisso)
 
@@ -82,15 +81,14 @@ SSE `schedules_changed {at}` fires when a reminder is set, changed, snoozed, can
 
 **Wake origin (unchanged)**: a firing's wake is `reason: {kind: "schedule", ref: <reminder id>}`. Ids of migrated routines and reminders are kept, so old wakes still resolve. Clients name it "Reminder" (recurrence null) or by its title.
 
-### Deprecated compat (remove when both apps read `/agents/:id/reminders` and have shipped)
+### Temporary compatibility surface (the one place it is listed)
 
-- `GET /agents/:id/routines` → `{ routines, reminders }` in the pre-unification shapes: recurring rows as `{id, agent_id, title (note's first line when untitled), procedure: note, at (the single time, else the next run's local HH:MM), days, next_run_at, last_run_at, last_job_id, active, created_at}`; one-shots as `{id, agent_id, job_id, note, run_at: next_run_at}`.
+Remove all of it in one change when Thaali and Khisso read `GET /agents/:id/reminders` and both have shipped; until then it must stay.
+
+- `GET /agents/:id/routines` → `{ routines, reminders }` in the pre-unification shapes: recurring rows as `{id, agent_id, title (note's first line when untitled), procedure: note, at (the single time, else the next run's local HH:MM), days, next_run_at, last_run_at, last_job_id, active, created_at}`; one-shots as `{id, agent_id, job_id, note, run_at: next_run_at}` (`src/routers/schedules.ts`, `toRoutineRecord` and `toLegacyReminderRecord` in `src/serialize.ts`, `RoutineRecord` and `LegacyReminderRecord` in `src/types/domain.ts`).
 - `DELETE /routines/:id` → `{ cancelled: true, routine_id }`, same id space as `/reminders/:id`.
+- The teaching errors for `set_routine`, `end_routine`, `list_routines` (`RETIRED_TOOLS`, `src/runtime/tools.ts`): remove one release after 2026-12-01.
 
-## Migration
+## History
 
-1. Image with `0035_reminders` (additive `reminders_v2`; legacy tables untouched, so the previous image still runs against them).
-2. Right after deploy, at a quiet moment (no routine due within 10 minutes): `podman exec hath node dist/db/unify-reminders.js` (dry run, one line per row: every field, the note as length + sha256), compare with the backup, then `--apply` (one transaction; ids kept; skips rows already present; refuses an authored legacy reminder) which verifies every row (`--verify` alone re-checks). Until the apply, nothing fires; a run that came due in that window fires once on the next tick.
-3. Image with `0036_drop_legacy_reminders`: refuses if legacy rows exist but `reminders_v2` is empty; drops `routines` and `reminders`, renames `reminders_v2` to `reminders` and `jobs.routine_id` to `reminder_id`.
-
-Backup of the legacy rows: `planner-ui-2026-11-15/reminders-backup-2026-12-01/` in the workspace.
+On 2026-12-01 the `routines` and `reminders` tables were unified into this one: migration 0035 added it beside them, a one-off (`src/db/unify-reminders.ts`, deleted after use, in git history at 1944830) copied every row with its id, next and last run, last job and created time, checked row by row against the backup in the workspace (`planner-ui-2026-11-15/reminders-backup-2026-12-01/`), and migration 0036 dropped the legacy tables, renamed `jobs.routine_id` to `reminder_id` and folded activity kind `routine` into `reminder`. The scheduled-message conversion (`convert-schedules.ts`) went with them.

@@ -8,7 +8,7 @@ import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agents, jobs, reminders, type ReminderRow } from "../db/schema.js";
 import type { WakeOrigin } from "../types/domain.js";
-import { recordActivity } from "./activity.js";
+import { clip, recordActivity } from "./activity.js";
 import { deliverAgentMessage, type DeliverDeps } from "./deliver.js";
 import type { EventBus } from "./events.js";
 import { OPEN_STATES } from "./jobs.js";
@@ -33,16 +33,11 @@ export type Scheduler = {
   tick(now?: Date): Promise<void>;
 };
 
-/** A reminder that came due: the row as it was, and the run it fired for (its `run`th, from 1). */
-type Fired = { row: ReminderRow; firedAt: Date; run: number };
+/** A reminder that came due: the row as it was, the run it fired for (its `run`th, from 1), and whether its agent is retired. */
+type Fired = { row: ReminderRow; firedAt: Date; run: number; retired: boolean };
 
 /** The most characters of a note an activity row keeps. */
 const NOTE_DIGEST_CHARS = 160;
-
-function clip(text: string, limit: number): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length <= limit ? line : `${line.slice(0, limit)}…`;
-}
 
 /**
  * Polls every `tickSeconds`: sweeps the file caches once a day, wakes each agent
@@ -87,13 +82,14 @@ export function createScheduler(opts: {
   async function advanceDue(now: Date): Promise<Fired[]> {
     return opts.db.transaction(async (tx) => {
       const due = await tx
-        .select()
+        .select({ row: reminders, agentActive: agents.active })
         .from(reminders)
+        .innerJoin(agents, eq(agents.id, reminders.agentId))
         .where(and(eq(reminders.active, true), lte(reminders.nextRunAt, now)))
         .orderBy(asc(reminders.nextRunAt))
-        .for("update");
+        .for("update", { of: reminders });
       const fired: Fired[] = [];
-      for (const row of due) {
+      for (const { row, agentActive } of due) {
         const run = row.runs + 1;
         if (row.recurrence === null) {
           await tx.delete(reminders).where(eq(reminders.id, row.id));
@@ -112,20 +108,10 @@ export function createScheduler(opts: {
             "reminder caught up late",
           );
         }
-        fired.push({ row, firedAt: row.nextRunAt, run });
+        fired.push({ row, firedAt: row.nextRunAt, run, retired: !agentActive });
       }
       return fired;
     });
-  }
-
-  /** agentIsActive is true when `agentId` exists and is not retired; a firing for any other is logged and dropped. */
-  async function agentIsActive(agentId: string, what: Record<string, string>): Promise<boolean> {
-    const [target] = await opts.db.select().from(agents).where(eq(agents.id, agentId));
-    if (target === undefined || !target.active) {
-      opts.log.error({ code: "schedule_target_unavailable", agent_id: agentId, reason: target === undefined ? "missing" : "retired", ...what }, "schedule target unavailable");
-      return false;
-    }
-    return true;
   }
 
   /** The words a firing wakes the agent with, and the start of its notice. */
@@ -151,7 +137,7 @@ export function createScheduler(opts: {
       toAgentId: row.agentId,
       // A one-shot's row is gone once it fires, so its note travels in the notice; a cadence's note is in the wake header.
       content: row.recurrence === null ? `[Reminder${row.title === null ? "" : ` "${row.title}"`}] ${row.note}` : `${named(row).replace(/^y/, "Y")} fired at ${firedAt.toISOString()}.`,
-      notice: row.recurrence === null ? "reminder" : "routine",
+      notice: "reminder",
       wokenBy: named(row),
       scheduleId: row.id,
       opens: async (message) => {
@@ -199,7 +185,8 @@ export function createScheduler(opts: {
   }
 
   async function fire(fired: Fired): Promise<void> {
-    if (!(await agentIsActive(fired.row.agentId, { reminder_id: fired.row.id }))) {
+    if (fired.retired) {
+      opts.log.error({ code: "schedule_target_unavailable", agent_id: fired.row.agentId, reason: "retired", reminder_id: fired.row.id }, "schedule target unavailable");
       return;
     }
     await (fired.row.jobId === null ? fireFresh(fired) : fireIntoJob(fired));

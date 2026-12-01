@@ -1,8 +1,7 @@
 /**
  * `remind_me`: the one tool an agent schedules with. `action` set (the default) sets or changes a
  * reminder, once or on a cadence; snooze moves the next run of one; list reads an agent's
- * reminders; cancel ends one, or a family by title prefix. The routine tools it replaced answer
- * with a teaching error for one release (see RETIRED_TOOLS in runtime/tools.ts).
+ * reminders; cancel ends one, or a family by title prefix.
  */
 
 import { randomUUID } from "node:crypto";
@@ -10,7 +9,7 @@ import { and, asc, eq, like } from "drizzle-orm";
 import { z } from "zod";
 import { agentIdSchema } from "../../agent-id.js";
 import { reminders, type ReminderRow } from "../../db/schema.js";
-import { localTime, recordActivity } from "../../runtime/activity.js";
+import { clip, localTime, recordActivity } from "../../runtime/activity.js";
 import { jobById } from "../../runtime/jobs.js";
 import {
   cadenceLabel,
@@ -24,7 +23,7 @@ import {
   parseDuration,
   parseTimeOfDay,
   resolveAt,
-  WhenError,
+  ReminderError,
 } from "../../runtime/reminders.js";
 import { WEEKDAYS, type Recurrence } from "../../types/domain.js";
 import { defineTool } from "../types.js";
@@ -34,11 +33,6 @@ const SUBJECT_CHARS = 60;
 
 /** The widest spread `every.jitter` may ask for. */
 const MAX_JITTER_MINUTES = 120;
-
-function clip(text: string, limit: number): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length <= limit ? line : `${line.slice(0, limit)}…`;
-}
 
 const everyInput = z
   .object({
@@ -71,32 +65,32 @@ const input = z
 
 type Input = z.infer<typeof input>;
 
-/** recurrenceOf reads `every` as a stored recurrence, or throws a WhenError that says what to write. */
+/** recurrenceOf reads `every` as a stored recurrence, or throws a ReminderError that says what to write. */
 export function recurrenceOf(every: NonNullable<Input["every"]>, now: Date): Recurrence {
   const days = every.days === undefined ? null : parseDays(every.days);
   const until = every.until === undefined ? null : resolveAt(every.until, now, "every.until");
   if (until !== null && until.getTime() <= now.getTime()) {
-    throw new WhenError(`every.until "${every.until}" has already passed; it is now ${localTime(now)}`);
+    throw new ReminderError("invalid_cadence", `every.until "${every.until}" has already passed; it is now ${localTime(now)}`);
   }
   const jitter = every.jitter === undefined ? 0 : parseDuration(every.jitter, "every.jitter");
   if (jitter > MAX_JITTER_MINUTES) {
-    throw new WhenError(`every.jitter is at most ${MAX_JITTER_MINUTES / 60}h`);
+    throw new ReminderError("invalid_cadence", `every.jitter is at most ${MAX_JITTER_MINUTES / 60}h`);
   }
   const spread = jitter === 0 ? {} : { jitter_minutes: jitter, offset_minutes: Math.floor(Math.random() * (jitter + 1)) };
   const tail = { until: until === null ? null : until.toISOString(), max_runs: every.max_runs ?? null, ...spread };
   const allDays = days?.length === 7 ? null : days;
   if (every.interval !== undefined) {
     if (every.at !== undefined) {
-      throw new WhenError(
+      throw new ReminderError("invalid_cadence",
         'every.at and every.interval do not mix: for runs at set times use at ("08:00" or ["09:00", "13:00"]); for every 2 hours from 8 AM to 10 PM use interval "2h" with between {"from": "08:00", "to": "22:00"}',
       );
     }
     if (every.month_days !== undefined) {
-      throw new WhenError("every.month_days goes with every.at, not every.interval");
+      throw new ReminderError("invalid_cadence", "every.month_days goes with every.at, not every.interval");
     }
     const minutes = parseDuration(every.interval, "every.interval");
     if (minutes < MIN_INTERVAL_MINUTES) {
-      throw new WhenError(`every.interval is at least ${MIN_INTERVAL_MINUTES} minutes`);
+      throw new ReminderError("invalid_cadence", `every.interval is at least ${MIN_INTERVAL_MINUTES} minutes`);
     }
     if (every.between === undefined) {
       return { times: null, days: allDays, month_days: null, every_minutes: minutes, between: null, ...tail };
@@ -105,13 +99,13 @@ export function recurrenceOf(every: NonNullable<Input["every"]>, now: Date): Rec
     return { times: expandWindow(between.from, between.to, minutes), days: allDays, month_days: null, every_minutes: minutes, between, ...tail };
   }
   if (every.between !== undefined) {
-    throw new WhenError('every.between goes with every.interval: {"interval": "2h", "between": {"from": "08:00", "to": "22:00"}}');
+    throw new ReminderError("invalid_cadence", 'every.between goes with every.interval: {"interval": "2h", "between": {"from": "08:00", "to": "22:00"}}');
   }
   if (every.at === undefined) {
-    throw new WhenError('every needs at (local times of day, "08:00" or ["09:20", "13:10"]) or interval ("2h"); for example {"days": "weekdays", "at": "08:00"}');
+    throw new ReminderError("invalid_cadence", 'every needs at (local times of day, "08:00" or ["09:20", "13:10"]) or interval ("2h"); for example {"days": "weekdays", "at": "08:00"}');
   }
   if (days !== null && every.month_days !== undefined) {
-    throw new WhenError("every.days and every.month_days do not mix: name weekdays or days of the month, not both");
+    throw new ReminderError("invalid_cadence", "every.days and every.month_days do not mix: name weekdays or days of the month, not both");
   }
   const times = [...new Set((typeof every.at === "string" ? [every.at] : every.at).map((time) => parseTimeOfDay(time, "every.at")))].sort();
   const monthDays = every.month_days === undefined ? null : [...new Set(every.month_days)].sort((a, b) => a - b);
@@ -135,26 +129,27 @@ async function describe(ctx: ToolContext, row: ReminderRow, now: Date): Promise<
 function refuseFields(parsed: Input, action: string, fields: (keyof Input)[]): void {
   const given = fields.filter((field) => parsed[field] !== undefined);
   if (given.length > 0) {
-    throw new WhenError(`action "${action}" does not take ${given.join(", ")}`);
+    throw new ReminderError("invalid_request", `action "${action}" does not take ${given.join(", ")}`);
   }
 }
 
 /** setReminder sets or changes one of the caller's reminders. */
-async function setReminder(ctx: ToolContext, agentId: string, parsed: Input, snooze: boolean, now: Date): Promise<ToolExecResult> {
-  refuseFields(parsed, snooze ? "snooze" : "set", snooze ? ["every", "note", "job", "title_prefix", "agent_id", "include_ended"] : ["title_prefix", "agent_id", "include_ended"]);
+async function setReminder(ctx: ToolContext, agentId: string, parsed: Input, action: "set" | "snooze", now: Date): Promise<ToolExecResult> {
+  const snooze = action === "snooze";
+  refuseFields(parsed, action, snooze ? ["every", "note", "job", "title_prefix", "agent_id", "include_ended"] : ["title_prefix", "agent_id", "include_ended"]);
   if (parsed.in !== undefined && parsed.at !== undefined) {
-    throw new WhenError('give in or at, not both: in is a delay ("10m"), at a time ("18:00")');
+    throw new ReminderError("invalid_request", 'give in or at, not both: in is a delay ("10m"), at a time ("18:00")');
   }
   let existing: ReminderRow | undefined;
   if (parsed.id !== undefined) {
     [existing] = await ctx.db.select().from(reminders).where(and(eq(reminders.id, parsed.id), eq(reminders.agentId, agentId)));
     if (existing === undefined) {
-      throw new WhenError(`you have no reminder ${parsed.id}; {"action": "list"} shows yours and their ids`);
+      throw new ReminderError("reminder_not_found", `you have no reminder ${parsed.id}; {"action": "list"} shows yours and their ids`);
     }
     if (!snooze && parsed.title !== undefined && parsed.title !== existing.title) {
       const [clash] = await ctx.db.select({ id: reminders.id }).from(reminders).where(and(eq(reminders.agentId, agentId), eq(reminders.title, parsed.title)));
       if (clash !== undefined) {
-        throw new WhenError(`you already have a reminder titled "${parsed.title}"; cancel it or pick another title`);
+        throw new ReminderError("title_taken", `you already have a reminder titled "${parsed.title}"; cancel it or pick another title`);
       }
     }
   } else if (parsed.title !== undefined) {
@@ -162,20 +157,20 @@ async function setReminder(ctx: ToolContext, agentId: string, parsed: Input, sno
   }
   if (snooze) {
     if (existing === undefined || !existing.active) {
-      throw new WhenError(`snooze needs one of your active reminders by id or title; {"action": "list"} shows them`);
+      throw new ReminderError("reminder_not_found", `snooze needs one of your active reminders by id or title; {"action": "list"} shows them`);
     }
     if (parsed.in === undefined && parsed.at === undefined) {
-      throw new WhenError('snooze needs in ("30m") or at ("18:00"): when its next run should be');
+      throw new ReminderError("missing_when", 'snooze needs in ("30m") or at ("18:00"): when its next run should be');
     }
   }
 
   const start =
     parsed.in !== undefined ? new Date(now.getTime() + parseDuration(parsed.in, "in") * 60_000) : parsed.at !== undefined ? resolveAt(parsed.at, now) : null;
   if (start !== null && start.getTime() <= now.getTime()) {
-    throw new WhenError(`at "${parsed.at}" has already passed; it is now ${localTime(now)} (${localIso(now)})`);
+    throw new ReminderError("time_passed", `at "${parsed.at}" has already passed; it is now ${localTime(now)} (${localIso(now)})`);
   }
   if (start !== null && start.getTime() - now.getTime() > MAX_AHEAD_MS) {
-    throw new WhenError("that is more than a year away; set a nearer reminder and set the next one when it fires");
+    throw new ReminderError("too_far", "that is more than a year away; set a nearer reminder and set the next one when it fires");
   }
 
   const recurrence = parsed.every !== undefined ? recurrenceOf(parsed.every, now) : (existing?.recurrence ?? null);
@@ -184,7 +179,7 @@ async function setReminder(ctx: ToolContext, agentId: string, parsed: Input, sno
   if (recurrence === null) {
     next = start ?? (existing !== undefined && !revived ? existing.nextRunAt : null);
     if (next === null) {
-      throw new WhenError('say when: in ("10m", "2h", "1d"), at ("18:00", "2026-12-02T08:00") or every ({"days": "weekdays", "at": "08:00"})');
+      throw new ReminderError("missing_when", 'say when: in ("10m", "2h", "1d"), at ("18:00", "2026-12-02T08:00") or every ({"days": "weekdays", "at": "08:00"})');
     }
   } else if (start !== null) {
     next = parsed.every === undefined || recurrence.times === null ? start : nextRunAfter(recurrence, new Date(start.getTime() - 1), start);
@@ -194,16 +189,16 @@ async function setReminder(ctx: ToolContext, agentId: string, parsed: Input, sno
     next = nextRunAfter(recurrence, now, now);
   }
   if (next === null) {
-    throw new WhenError(`every.until ends it before its first run; it is now ${localTime(now)}`);
+    throw new ReminderError("invalid_cadence", `every.until ends it before its first run; it is now ${localTime(now)}`);
   }
   if (recurrence !== null && recurrence.until !== null && next.getTime() > new Date(recurrence.until).getTime()) {
-    throw new WhenError(`the first run, ${localTime(next)}, is after every.until`);
+    throw new ReminderError("invalid_cadence", `the first run, ${localTime(next)}, is after every.until`);
   }
 
   let jobId: string | null;
   if (parsed.job === "continue") {
     if (ctx.jobId === null) {
-      throw new WhenError('job "continue" needs a job, and you are in none; leave job out and it opens a fresh job');
+      throw new ReminderError("no_job", 'job "continue" needs a job, and you are in none; leave job out and it opens a fresh job');
     }
     jobId = ctx.jobId;
   } else if (parsed.job === "fresh") {
@@ -216,7 +211,7 @@ async function setReminder(ctx: ToolContext, agentId: string, parsed: Input, sno
 
   const note = parsed.note ?? existing?.note;
   if (note === undefined) {
-    throw new WhenError("note is needed for a new reminder: write what to do when it comes back, for yourself");
+    throw new ReminderError("missing_note", "note is needed for a new reminder: write what to do when it comes back, for yourself");
   }
   const title = parsed.title ?? existing?.title ?? null;
 
@@ -269,7 +264,7 @@ async function cancelReminders(ctx: ToolContext, agentId: string, parsed: Input)
   refuseFields(parsed, "cancel", ["note", "in", "at", "every", "job", "agent_id", "include_ended"]);
   const given = [parsed.id, parsed.title, parsed.title_prefix].filter((value) => value !== undefined).length;
   if (given !== 1) {
-    throw new WhenError("cancel takes exactly one of id, title or title_prefix");
+    throw new ReminderError("invalid_request", "cancel takes exactly one of id, title or title_prefix");
   }
   const conditions = [eq(reminders.agentId, agentId), eq(reminders.active, true)];
   if (parsed.id !== undefined) {
@@ -283,7 +278,7 @@ async function cancelReminders(ctx: ToolContext, agentId: string, parsed: Input)
   }
   const rows = await ctx.db.select().from(reminders).where(and(...conditions));
   if (rows.length === 0) {
-    throw new WhenError(`you have no active reminder with that ${parsed.id !== undefined ? "id" : parsed.title !== undefined ? "title" : "title prefix"}; {"action": "list"} shows yours`);
+    throw new ReminderError("reminder_not_found", `you have no active reminder with that ${parsed.id !== undefined ? "id" : parsed.title !== undefined ? "title" : "title prefix"}; {"action": "list"} shows yours`);
   }
   for (const row of rows) {
     if (row.recurrence === null) {
@@ -369,16 +364,16 @@ export const remindMe = defineTool({
         case "cancel":
           return await cancelReminders(ctx, ctx.callerId, parsed);
         case "snooze":
-          return await setReminder(ctx, ctx.callerId, parsed, true, now);
-        default:
-          return await setReminder(ctx, ctx.callerId, parsed, false, now);
+          return await setReminder(ctx, ctx.callerId, parsed, "snooze", now);
+        case "set":
+          return await setReminder(ctx, ctx.callerId, parsed, "set", now);
       }
     } catch (err) {
-      if (err instanceof WhenError) {
-        return fail(err.message);
+      if (err instanceof ReminderError) {
+        return { ...fail(err.message), audit: { code: err.code } };
       }
       if (isUniqueViolation(err)) {
-        return fail(`you already have a reminder titled "${parsed.title}"; give the same title to change it`);
+        return { ...fail(`you already have a reminder titled "${parsed.title}"; give the same title to change it`), audit: { code: "title_taken" } };
       }
       throw err;
     }

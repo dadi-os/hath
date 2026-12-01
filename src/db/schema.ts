@@ -175,12 +175,12 @@ export const threadReads = pgTable("thread_reads", {
  * message opens a job and its later ones join it, until the agent reports done or blocked,
  * hath closes it when the agent's wake ends, or Ankur stops it (see runtime/job-of.ts).
  *
- * - `requester_id`: null is Ankur; the agent's own id is no one: a routine run, or a reminder
+ * - `requester_id`: null is Ankur; the agent's own id is no one: a reminder's fresh job, or a reminder
  *   that outlived its job.
  * - `state`: `open`, `needs_input` while the agent's question waits on the requester, then
  *   `done`, `blocked`, `stopped`, or `noop` for a message that needed no work.
- * - `routine_id`: the reminder whose firing opened the job as a fresh job with no requester (see
- *   `reminders`); null on every other. The column keeps its old name until the legacy tables go.
+ * - `reminder_id`: the reminder whose firing opened the job as a fresh job with no requester (see
+ *   `reminders`); null on every other.
  * - `answer_by`: when Ankur's answer is due; null on every job that is not his.
  * - `question_seq`: the agent's open `needs_input` message, cleared by the requester's next message.
  * - `opened_seq` is also the job's number in the wake header.
@@ -197,7 +197,7 @@ export const jobs = pgTable(
     openedSeq: bigint("opened_seq", { mode: "number" }).notNull(),
     questionSeq: bigint("question_seq", { mode: "number" }),
     closedSeq: bigint("closed_seq", { mode: "number" }),
-    reminderId: uuid("routine_id"),
+    reminderId: uuid("reminder_id"),
     answerBy: timestamptz("answer_by"),
     /** When hath told the agent that its answer time passed with the job still open; null until it does (see runtime/answer-by.ts). */
     answerNoticedAt: timestamptz("answer_noticed_at"),
@@ -224,46 +224,15 @@ export const jobs = pgTable(
 );
 
 /**
- * DEPRECATED: the routines table before reminders were unified (migration 0029). Nothing reads or
- * writes it but the one-off `src/db/unify-reminders.ts`, which copies its rows into `reminders`,
- * and the old scheduled-message conversion; migration 0036 drops it.
- */
-export const legacyRoutines = pgTable("routines", {
-  id: uuid("id").primaryKey(),
-  agentId: text("agent_id").notNull(),
-  title: text("title").notNull(),
-  procedure: text("procedure").notNull(),
-  atLocal: text("at_local").notNull(),
-  days: text("days").array(),
-  nextRunAt: timestamptz("next_run_at").notNull(),
-  lastRunAt: timestamptz("last_run_at"),
-  lastJobId: uuid("last_job_id"),
-  active: boolean("active").notNull(),
-  setUpBy: text("set_up_by"),
-  createdAt: timestamptz("created_at").notNull().defaultNow(),
-});
-
-/** DEPRECATED: the one-shot reminders table before unification (migration 0029); see `legacyRoutines`. */
-export const legacyReminders = pgTable("reminders", {
-  id: uuid("id").primaryKey(),
-  agentId: text("agent_id").notNull(),
-  jobId: uuid("job_id"),
-  authorId: text("author_id"),
-  note: text("note").notNull(),
-  runAt: timestamptz("run_at").notNull(),
-});
-
-/**
  * A reminder: an agent's own later wake (see runtime/reminders.ts). One-shot when `recurrence` is
  * null (the row is deleted when it fires), recurring otherwise (`next_run_at` moves on; the row
  * goes inactive when `until` or `max_runs` ends it, or when it is cancelled). `job_id` set means
  * each firing continues that job; null means each firing opens a fresh job with no requester
- * (`jobs.routine_id` names the reminder) and closes the previous run's (`last_job_id`).
- * `title` is the agent's handle, unique among its reminders. The table is `reminders_v2` while
- * the legacy `routines` and `reminders` tables still exist; migration 0036 renames it `reminders`.
+ * (`jobs.reminder_id` names the reminder) and closes the previous run's (`last_job_id`).
+ * `title` is the agent's handle, unique among its reminders.
  */
 export const reminders = pgTable(
-  "reminders_v2",
+  "reminders",
   {
     id: uuid("id").primaryKey(),
     agentId: text("agent_id")
@@ -283,18 +252,18 @@ export const reminders = pgTable(
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("reminders_v2_agent_title_idx").on(table.agentId, table.title).where(sql`${table.title} IS NOT NULL`),
-    index("reminders_v2_next_run_at_idx").on(table.nextRunAt).where(sql`${table.active}`),
-    index("reminders_v2_job_id_idx").on(table.jobId),
-    check("reminders_v2_title_check", sql`${table.title} IS NULL OR length(${table.title}) > 0`),
-    check("reminders_v2_runs_check", sql`${table.runs} >= 0`),
+    uniqueIndex("reminders_agent_title_idx").on(table.agentId, table.title).where(sql`${table.title} IS NOT NULL`),
+    index("reminders_next_run_at_idx").on(table.nextRunAt).where(sql`${table.active}`),
+    index("reminders_job_id_idx").on(table.jobId),
+    check("reminders_title_check", sql`${table.title} IS NULL OR length(${table.title}) > 0`),
+    check("reminders_runs_check", sql`${table.runs} >= 0`),
   ],
 );
 
 /**
  * What an agent did, written by hath from tool results and never by the agent (see
  * runtime/activity.ts). `subject` is what it was done to (hosts, node titles, a recipient, a
- * routine's title) and `digest` the short account of the outcome.
+ * reminder's title) and `digest` the short account of the outcome.
  */
 export const agentActivity = pgTable(
   "agent_activity",
@@ -314,7 +283,7 @@ export const agentActivity = pgTable(
     index("agent_activity_job_id_idx").on(table.jobId),
     check(
       "agent_activity_kind_check",
-      sql`${table.kind} IN ('site_read', 'store', 'recall_digest', 'send', 'routine', 'reminder', 'stop')`,
+      sql`${table.kind} IN ('site_read', 'store', 'recall_digest', 'send', 'reminder', 'stop')`,
     ),
   ],
 );

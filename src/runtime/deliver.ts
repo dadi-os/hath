@@ -15,7 +15,7 @@ import type { TranscriptEntry, TranscriptStore } from "./transcript.js";
  * rewake.ts). A notice is hath's word, never chat, and never sent to Ankur: stored with
  * kind notice, it opens no job and makes no one a requester.
  */
-export type NoticeKind = "run_failed" | "wake_interrupted" | "helper" | "tool" | "wait" | "routine" | "reminder" | "answer_by";
+export type NoticeKind = "run_failed" | "wake_interrupted" | "helper" | "tool" | "wait" | "reminder" | "answer_by";
 
 export type DeliverDeps = {
   db: Db;
@@ -82,7 +82,7 @@ export async function deliverUserMessage(
 }
 
 /**
- * Persist an agent → agent|user message. Shared by send, the routine and reminder tickers and
+ * Persist an agent → agent|user message. Shared by send, the reminder ticker and
  * hath's notices. Caller checks agent existence/active before calling. A message from an agent
  * is stamped with the sender's job (see job-of.ts outgoingJob); one that reaches an agent is
  * resolved to the recipient's job and stamped with it when it comes from Ankur or is a notice,
@@ -96,7 +96,7 @@ export async function deliverAgentMessage(
     fromAgentId: string;
     toAgentId: string | null;
     content: string;
-    /** The routine or reminder that fired it, when one did; its id is the wake's reason. */
+    /** The reminder that fired it, when one did; its id is the wake's reason. */
     scheduleId?: string;
     /** Set when hath sent it for the agent (see TranscriptEntry.sentBy). */
     sentBy?: "hath";
@@ -115,7 +115,7 @@ export async function deliverAgentMessage(
     jobId?: string | null;
     /** True when this notice opened that job. */
     jobIsNew?: boolean;
-    /** For a notice that opens a job of its own (a routine firing): called with the written row, returns the job's id. */
+    /** For a notice that opens a job of its own (a reminder's fresh job): called with the written row, returns the job's id. */
     opens?: (row: TranscriptEntry) => Promise<string>;
   },
 ): Promise<TranscriptEntry> {

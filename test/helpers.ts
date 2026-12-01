@@ -524,7 +524,7 @@ export async function openTestDb(): Promise<{ db: Db; sql: Sql; close: () => Pro
 }
 
 export async function resetRuntime(sql: Sql, db: Db, _config: Config): Promise<void> {
-  await sql`TRUNCATE delivered_reports, routines, reminders, reminders_v2, helper_steers, agent_activity, messages, agent_logs, agents CASCADE`;
+  await sql`TRUNCATE delivered_reports, reminders, helper_steers, agent_activity, messages, agent_logs, agents CASCADE`;
 }
 
 /** insertAgent creates an agent row; `id` is kebab-case (`name` accepted as alias). */
