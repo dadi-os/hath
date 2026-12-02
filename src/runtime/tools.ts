@@ -28,7 +28,6 @@ import {
   type ToolExecResult,
 } from "../tools/shared.js";
 import { cutLong } from "./async.js";
-import { KEEP_WHOLE_CHARS } from "./wake.js";
 import { resultPath, savesResult, writeBytes } from "./files.js";
 import { runIngestMemory, runRecallMemory } from "./memory.js";
 import { recallDigestRow, recordActivity, storeRow } from "./activity.js";
@@ -143,13 +142,16 @@ async function recordToolActivity(ctx: ToolContext, call: DwarToolUseBlock, whol
         ? recallDigestRow(call.input as { relevant_on?: string }, whole)
         : null;
   if (row !== null) {
-    await recordActivity(ctx.db, { agentId: callerId, jobId: ctx.jobId, ...row });
+    await recordActivity(ctx.db, { agentId: callerId, ...row });
   }
 }
 
+/** A result this short is not saved: a receipt for it would save nothing (see window.ts receipt). */
+const KEEP_WHOLE_CHARS = 400;
+
 /**
  * saveLargeResult writes a long result to its file on the box (see files.ts), whole as the
- * tool stored it, because the wake's receipts for it name that path. A failed write is
+ * tool stored it, because the window's receipts for it name that path. A failed write is
  * recorded on the result and does not fail the call.
  */
 async function saveLargeResult(ctx: ToolContext, call: DwarToolUseBlock, result: ToolExecResult): Promise<ToolExecResult> {

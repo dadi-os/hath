@@ -9,10 +9,10 @@ import type {
   LogRecord,
   MessageRecord,
   ReminderRecord,
-  WakeEntry,
-  WakeOutcome,
-  WakeToolCall,
-  WakeToolResult,
+  RunEntry,
+  RunOutcome,
+  RunToolCall,
+  RunToolResult,
 } from "./types/domain.js";
 import { HathError } from "./errors.js";
 
@@ -45,7 +45,7 @@ export function toLogRecord(row: AgentLogRow): LogRecord {
     agent_id: row.agentId,
     event: parseLogEvent(row.event),
     payload: row.payload,
-    wake_id: row.wakeId,
+    run_id: row.runId,
     created_at: row.createdAt.toISOString(),
   };
 }
@@ -70,24 +70,21 @@ export function toReminderRecord(row: ReminderRow): ReminderRecord {
             max_runs: recurrence.max_runs,
           },
     runs: row.runs,
-    job_id: row.jobId,
     last_run_at: row.lastRunAt?.toISOString() ?? null,
-    last_job_id: row.lastJobId,
     active: row.active,
     created_at: row.createdAt.toISOString(),
   };
 }
 
-/** The most characters of one tool result a wake detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */
-export const WAKE_RESULT_MAX_CHARS = 8_000;
+/** The most characters of one tool result a run detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */
+export const RUN_RESULT_MAX_CHARS = 8_000;
 
-/** Map a message row to the API record shared by wake routes and tools. */
+/** Map a message row to the API record shared by run routes and tools. */
 export function toMessageRecord(row: MessageRow): MessageRecord {
   return {
     id: row.id,
     seq: row.seq,
     kind: row.kind,
-    status: row.status,
     from_agent_id: row.fromAgentId,
     to_agent_id: row.toAgentId,
     content: row.content,
@@ -96,33 +93,32 @@ export function toMessageRecord(row: MessageRow): MessageRecord {
 }
 
 /**
- * wakeOutcome derives where a wake stands. `running` is a wake still open (a run is
- * queued or running); `failed` is an `error` set; `waiting` is an ended wake that
- * left the agent's watch, a watch that began during the wake and is still standing
- * (a watch is dropped when the awaited report or the next real run arrives, so only the
- * latest wake can be waiting); otherwise `yielded`.
+ * runOutcome derives where a run stands. `running` is a run still open; `failed` is an
+ * `error` set; `waiting` is an ended run that left the agent's watch, a watch that began
+ * during the run and is still standing (a watch is dropped when the awaited report or the
+ * next run arrives, so only the latest run can be waiting); otherwise `yielded`.
  */
-export function wakeOutcome(
-  wake: { startedAt: Date; endedAt: Date | null; error: string | null },
+export function runOutcome(
+  run: { startedAt: Date; endedAt: Date | null; error: string | null },
   watchSince: Date | null,
-): WakeOutcome {
-  if (wake.endedAt === null) {
+): RunOutcome {
+  if (run.endedAt === null) {
     return "running";
   }
-  if (wake.error !== null) {
+  if (run.error !== null) {
     return "failed";
   }
-  if (watchSince !== null && watchSince >= wake.startedAt && watchSince <= wake.endedAt) {
+  if (watchSince !== null && watchSince >= run.startedAt && watchSince <= run.endedAt) {
     return "waiting";
   }
   return "yielded";
 }
 
 /**
- * isActivityTrimmed is true when an ended wake has no activity rows and the agent's oldest
- * activity row is newer than the wake's end: rows age out oldest first, so a wake with
+ * isActivityTrimmed is true when an ended run has no activity rows and the agent's oldest
+ * activity row is newer than the run's end: rows age out oldest first, so a run with
  * none that has nothing older around it lost them. An agent with no activity at all, or a
- * wake with rows, is not trimmed.
+ * run with rows, is not trimmed.
  */
 export function isActivityTrimmed(args: { endedAt: Date | null; activityRows: number; oldestActivityAt: Date | null }): boolean {
   return (
@@ -133,12 +129,12 @@ export function isActivityTrimmed(args: { endedAt: Date | null; activityRows: nu
   );
 }
 
-/** toWakeToolResult cuts a tool result's content to {@link WAKE_RESULT_MAX_CHARS}; `head` is its first characters and `chars` its full length. */
-export function toWakeToolResult(args: { head: string; chars: number; isError: boolean }): WakeToolResult {
+/** toRunToolResult cuts a tool result's content to {@link RUN_RESULT_MAX_CHARS}; `head` is its first characters and `chars` its full length. */
+export function toRunToolResult(args: { head: string; chars: number; isError: boolean }): RunToolResult {
   return {
-    content: args.head.slice(0, WAKE_RESULT_MAX_CHARS),
+    content: args.head.slice(0, RUN_RESULT_MAX_CHARS),
     is_error: args.isError,
-    truncated: args.chars > WAKE_RESULT_MAX_CHARS,
+    truncated: args.chars > RUN_RESULT_MAX_CHARS,
     chars: args.chars,
   };
 }
@@ -161,8 +157,8 @@ const thinkingBlock = z.object({ type: z.literal("thinking"), thinking: z.string
 const textBlock = z.object({ type: z.literal("text"), text: z.string() });
 const toolUseBlock = z.object({ type: z.literal("tool_use"), id: z.string(), name: z.string(), input: z.unknown() });
 
-/** A tool result row reduced for a wake detail: its id and the cut result. */
-export type WakeResultRow = { logId: string; result: WakeToolResult };
+/** A tool result row reduced for a run detail: its id and the cut result. */
+export type RunResultRow = { logId: string; result: RunToolResult };
 
 /**
  * toTurnEntry maps one `response` log row to a timeline turn without its `ord`: usage, joined
@@ -172,15 +168,15 @@ export type WakeResultRow = { logId: string; result: WakeToolResult };
  */
 export function toTurnEntry(
   row: AgentLogRow,
-  results: ReadonlyMap<string, WakeResultRow>,
-): Omit<Extract<WakeEntry, { type: "turn" }>, "ord"> {
+  results: ReadonlyMap<string, RunResultRow>,
+): Omit<Extract<RunEntry, { type: "turn" }>, "ord"> {
   const parsed = responsePayload.safeParse(row.payload);
   if (!parsed.success || row.agentId === null) {
-    throw new HathError(500, "internal_error", `log ${row.id} is not a wake response`);
+    throw new HathError(500, "internal_error", `log ${row.id} is not a run response`);
   }
   const thinking: string[] = [];
   const text: string[] = [];
-  const calls: WakeToolCall[] = [];
+  const calls: RunToolCall[] = [];
   for (const block of parsed.data.content) {
     const think = thinkingBlock.safeParse(block);
     const say = textBlock.safeParse(block);
@@ -219,13 +215,13 @@ export function toTurnEntry(
 type Unordered<T> = T extends unknown ? Omit<T, "ord"> : never;
 
 /**
- * orderEntries merges a wake's messages and turns into one timeline and numbers it from 0.
+ * orderEntries merges a run's messages and turns into one timeline and numbers it from 0.
  * Entries sort by their time (millisecond ISO); ties keep the input order, so pass messages
  * in `seq` order and turns in log order: a message precedes a turn of the same millisecond,
  * messages by seq, turns by log time.
  */
-export function orderEntries(messages: Unordered<WakeEntry>[], turns: Unordered<WakeEntry>[]): WakeEntry[] {
+export function orderEntries(messages: Unordered<RunEntry>[], turns: Unordered<RunEntry>[]): RunEntry[] {
   return [...messages, ...turns]
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
-    .map((entry, ord) => ({ ...entry, ord }) as WakeEntry);
+    .map((entry, ord) => ({ ...entry, ord }) as RunEntry);
 }

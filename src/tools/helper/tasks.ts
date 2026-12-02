@@ -8,7 +8,8 @@ import { z } from "zod";
 import type { HelperTask, TaskKind } from "../../nas/client.js";
 import { defineTool } from "../types.js";
 import { recordActivity } from "../../runtime/activity.js";
-import { noteSteer } from "../../runtime/job-of.js";
+import { helperSteers } from "../../db/schema.js";
+import type { Db } from "../../db/client.js";
 import { fail, failWithoutAgentIdentity, ok, type ToolContext } from "../shared.js";
 
 /** parseTaskAddress is the kind and id in `task/<kind>/<id>`, or null when `address` is not one. */
@@ -111,7 +112,7 @@ async function steer(
     }
     task = await ctx.nas.steerTask(kind, bare, body);
   }
-  await noteSteer(ctx.db, task.task, body.agent_id, ctx.jobId, body.message);
+  await noteSteer(ctx.db, task.task, body.agent_id, body.message);
   ctx.events.emit({ type: "sessions_changed", at: new Date().toISOString() });
   return ok({ id: task.task }, { task: task.task });
 }
@@ -158,7 +159,7 @@ const stopTaskInput = z.object({ id: z.string().min(1) }).strict();
 export const stopTask = defineTool({
   name: "stop_task",
   description:
-    "Stop one browser or terminal task: its helper ends where it is and its page or shell is closed. A later steer to the same id revives it with its history. Use it for a stop or an objection from a requester, then say what is halted.",
+    "Stop one browser or terminal task: its helper ends where it is and its page or shell is closed. A later steer to the same id revives it with its history. Use it for a stop or an objection from whoever asked for the work, then say what is halted.",
   input: stopTaskInput,
   inputSchema: {
     type: "object",
@@ -175,8 +176,16 @@ export const stopTask = defineTool({
       return fail(`${parsed.id} is not a task id; they look like task/browser/3`);
     }
     const task = await ctx.nas.haltTask(address.kind, address.id);
-    await recordActivity(ctx.db, { agentId: ctx.callerId, jobId: ctx.jobId, kind: "stop", subject: task.task, digest: "stopped" });
+    await recordActivity(ctx.db, { agentId: ctx.callerId, kind: "stop", subject: task.task, digest: "stopped" });
     ctx.events.emit({ type: "sessions_changed", at: new Date().toISOString() });
     return ok({ stopped: task.task, status: task.status });
   },
 });
+
+/** noteSteer records that `agentId` steered `task` last, with what it said: a stop of the agent halts the task, and its pending items include it while it works. */
+async function noteSteer(db: Db, task: string, agentId: string, message: string): Promise<void> {
+  await db
+    .insert(helperSteers)
+    .values({ task, agentId, message })
+    .onConflictDoUpdate({ target: helperSteers.task, set: { agentId, message, steeredAt: new Date() } });
+}

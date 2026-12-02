@@ -1,75 +1,46 @@
 import type { Db } from "../db/client.js";
-import { insertMessage, stampMessageJob, stampMessageWake } from "../db/messages.js";
-import { jobById, recordStatus } from "./jobs.js";
-import { outgoingJob, resolveInbound } from "./job-of.js";
-import type { MessageStatus, WakeOrigin } from "../types/domain.js";
+import { insertMessage, stampMessageRun } from "../db/messages.js";
 import type { EventBus } from "./events.js";
-import type { WakeActivity } from "./wake-activity.js";
+import type { RunActivity } from "./run-activity.js";
 import { resetWaitChecks, takeWatch } from "./watches.js";
 import type { TranscriptEntry, TranscriptStore } from "./transcript.js";
 
 /**
- * What a notice is about: a run that failed, a wake a restart cut short, one of the
- * agent's browser or terminal helpers that finished, stopped, or needs an answer, or the
- * result of one of its async tool calls, or a wait that timed out (the last three sent from the agent to itself, see
- * rewake.ts). A notice is hath's word, never chat, and never sent to Ankur: stored with
- * kind notice, it opens no job and makes no one a requester.
+ * What a notice is about: a run that failed, a run a restart cut short, one of the agent's
+ * browser or terminal helpers that finished, stopped, or needs an answer, the result of one of
+ * its async tool calls, or a wait that timed out (the last four sent from the agent to itself,
+ * see rewake.ts). A notice is hath's word, never chat, and never sent to Ankur.
  */
-export type NoticeKind = "run_failed" | "wake_interrupted" | "helper" | "tool" | "wait" | "reminder" | "answer_by";
+export type NoticeKind = "run_failed" | "run_interrupted" | "helper" | "tool" | "wait";
 
 export type DeliverDeps = {
   db: Db;
   transcript: TranscriptStore;
   events: EventBus;
-  /** Queue a run; returns the id of the wake it joins (see engine.ts). `reason` is why, for the wake's first line; `origin` is why, for the wake's row. */
-  enqueue: (agentId: string, reason?: string, origin?: WakeOrigin) => string;
-  /** Cancels the model call `agentId`'s running loop has out, when its wake is on job `jobId` (see engine.ts). */
-  preempt: (agentId: string, jobId: string) => void;
-  /** Told of each message that opened or joined a wake, so the wake reports its new count (see wake-activity.ts). */
-  wakeActivity?: WakeActivity;
-  /** `runtime.answer_by_minutes`: a job Ankur opens is due this long after his message. */
-  answerByMinutes: number;
+  /** Queue a run for the agent; returns the id of the run it opens or joins (see engine.ts). `openedBy` is the message that asks for it. */
+  enqueue: (agentId: string, openedBy: string | null) => string;
+  /** Cancels the model call the agent's running loop has out, so it reads what just arrived first (see engine.ts). */
+  preempt: (agentId: string) => void;
+  /** Told of each message that opened or joined a run, so the run reports its new count (see run-activity.ts). */
+  runActivity?: RunActivity;
+  /** The id of the agent's run in progress, or null; stamped on its messages to Ankur. */
+  runOf: (agentId: string) => string | null;
 };
 
 /**
- * Persist a human → agent message (from_agent_id null) and wake the recipient once.
- * Shared by POST /messages and the router's send_message. The message is stamped with the wake it opened or joined, and with
- * the job it belongs to; when that job is the one the recipient is running, the model call
- * in flight is cancelled so the loop reads the message first.
+ * Persist a human → agent message (from_agent_id null) and wake the recipient. Shared by POST
+ * /messages and the router's send_message. The message is stamped with the run it opened or
+ * joined, and cancels the model call in flight so the loop reads it first.
  */
-export async function deliverUserMessage(
-  deps: DeliverDeps,
-  toAgentId: string,
-  content: string,
-): Promise<TranscriptEntry> {
-  const row = await insertMessage(deps.db, {
-    fromAgentId: null,
-    toAgentId,
-    content,
-  });
+export async function deliverUserMessage(deps: DeliverDeps, toAgentId: string, content: string): Promise<TranscriptEntry> {
+  const row = await insertMessage(deps.db, { fromAgentId: null, toAgentId, content });
   deps.transcript.ingest(row);
-  if (row.id === undefined) {
-    throw new Error("durable message missing id");
-  }
-  const resolved = await resolveInbound(deps.db, { seq: row.seq, fromAgentId: null, toAgentId }, deps.answerByMinutes, new Date());
-  if (resolved !== null) {
-    await stampMessageJob(deps.db, row.id, resolved.job.id);
-    row.jobId = resolved.job.id;
-    row.jobNumber = resolved.job.openedSeq;
-  }
-  const origin: WakeOrigin = {
-    kind: "message",
-    ref: null,
-    openedByMessageId: row.id,
-    ...(resolved !== null ? { jobId: resolved.job.id, jobIsNew: resolved.isNew } : {}),
-  };
+  const id = requireId(row);
   await resetWaitChecks(deps.db, toAgentId);
-  const wakeId = deps.enqueue(toAgentId, "message from Ankur", origin);
-  if (resolved !== null) {
-    deps.preempt(toAgentId, resolved.job.id);
-  }
-  await stampMessageWake(deps.db, row.id, wakeId);
-  deps.wakeActivity?.touch(toAgentId, wakeId);
+  const runId = deps.enqueue(toAgentId, id);
+  deps.preempt(toAgentId);
+  await stampMessageRun(deps.db, id, runId);
+  deps.runActivity?.touch(toAgentId, runId);
   deps.events.emit({
     type: "message",
     agent_id: toAgentId,
@@ -83,13 +54,10 @@ export async function deliverUserMessage(
 }
 
 /**
- * Persist an agent → agent|user message. Shared by send, the reminder ticker and
- * hath's notices. Caller checks agent existence/active before calling. A message from an agent
- * is stamped with the sender's job (see job-of.ts outgoingJob); one that reaches an agent is
- * resolved to the recipient's job and stamped with it when it comes from Ankur or is a notice,
- * and a status on a message to the job's requester updates the job (see jobs.ts recordStatus).
- * The message wakes the recipient; one from the requester of the job the recipient is running
- * also cancels the model call in flight.
+ * Persist an agent → agent|Ankur message, hath's notice, or a reminder firing. Shared by send,
+ * the reminder scheduler and hath's notices. Caller checks agent existence/active before calling.
+ * A message to an agent wakes it and is stamped with the run it opened or joined; one to Ankur
+ * is stamped with the sender's run.
  */
 export async function deliverAgentMessage(
   deps: DeliverDeps,
@@ -97,81 +65,32 @@ export async function deliverAgentMessage(
     fromAgentId: string;
     toAgentId: string | null;
     content: string;
-    /** The reminder that fired it, when one did; its id is the wake's reason. */
-    scheduleId?: string;
-    /** Set when hath sent it for the agent (see TranscriptEntry.sentBy). */
-    sentBy?: "hath";
-    /** False delivers without waking the recipient; it reads the message on its next wake. */
-    wake?: boolean;
-    /** The job status of an agent's report to whoever gave it the job (see jobs.ts). */
-    status?: MessageStatus;
     /** Set for hath's notice to an agent, instead of a message it wrote. */
     notice?: NoticeKind;
-    /** Why the recipient wakes, for its wake's first line; "message from <sender>" when left out. */
-    wokenBy?: string;
-    /**
-     * The job the message belongs to when the caller knows it: the sender's current job for a
-     * message, the job a notice is about for a notice (a helper report's, a reminder's).
-     */
-    jobId?: string | null;
-    /** True when this notice opened that job. */
-    jobIsNew?: boolean;
-    /** For a notice that opens a job of its own (a reminder's fresh job): called with the written row, returns the job's id. */
-    opens?: (row: TranscriptEntry) => Promise<string>;
+    /** Set for a reminder firing (from the agent to itself): the reminder's title, null when it has none. */
+    reminder?: { title: string | null };
   },
 ): Promise<TranscriptEntry> {
+  const runId = args.toAgentId === null ? deps.runOf(args.fromAgentId) : null;
   const row = await insertMessage(deps.db, {
     fromAgentId: args.fromAgentId,
     toAgentId: args.toAgentId,
     content: args.content,
-    ...(args.status !== undefined ? { status: args.status } : {}),
     ...(args.notice !== undefined ? { kind: "notice" as const } : {}),
-    ...(args.sentBy === "hath" ? { sentBy: "hath" as const } : {}),
+    ...(args.reminder !== undefined ? { kind: "reminder" as const, reminderTitle: args.reminder.title } : {}),
+    runId,
   });
-  if (args.sentBy !== undefined) {
-    row.sentBy = args.sentBy;
-  }
   deps.transcript.ingest(row);
-  if (row.id === undefined) {
-    throw new Error("durable message missing id");
-  }
-  const opened = args.opens === undefined ? null : await args.opens(row);
-  const noticeJob = opened ?? args.jobId ?? null;
-  const toAgent = args.notice === undefined && row.toAgentId !== null && row.toAgentId !== args.fromAgentId;
-  const resolved = toAgent
-    ? await resolveInbound(deps.db, { seq: row.seq, fromAgentId: args.fromAgentId, toAgentId: row.toAgentId! }, deps.answerByMinutes, new Date())
-    : null;
-  const stamped =
-    args.notice !== undefined
-      ? noticeJob
-      : await outgoingJob(deps.db, args.fromAgentId, row.toAgentId, args.jobId ?? null);
-  if (stamped !== null) {
-    await stampMessageJob(deps.db, row.id, stamped);
-    row.jobId = stamped;
-    row.jobNumber = resolved?.job.openedSeq ?? (await jobById(deps.db, stamped)).openedSeq;
-    if (args.notice === undefined) {
-      await recordStatus(deps.db, await jobById(deps.db, stamped), row);
-    }
-  }
-  if (row.toAgentId !== null && args.wake !== false) {
-    const reason = args.wokenBy ?? `message from ${args.fromAgentId}`;
-    const wakeJob = args.notice !== undefined ? (noticeJob ?? undefined) : resolved?.job.id;
-    const origin: WakeOrigin = {
-      kind: args.scheduleId !== undefined ? "schedule" : "message",
-      ref: args.scheduleId ?? args.fromAgentId,
-      openedByMessageId: row.id,
-      ...(wakeJob !== undefined ? { jobId: wakeJob, jobIsNew: args.notice !== undefined ? opened !== null || args.jobIsNew === true : resolved?.isNew === true } : {}),
-    };
+  const id = requireId(row);
+  let stamped = runId;
+  if (row.toAgentId !== null) {
     await takeWatch(deps.db, row.toAgentId, args.fromAgentId);
     if (args.notice !== "wait") {
       await resetWaitChecks(deps.db, row.toAgentId);
     }
-    const wakeId = deps.enqueue(row.toAgentId, reason, origin);
-    if (resolved !== null && resolved.job.requesterId === args.fromAgentId) {
-      deps.preempt(row.toAgentId, resolved.job.id);
-    }
-    await stampMessageWake(deps.db, row.id, wakeId);
-    deps.wakeActivity?.touch(row.toAgentId, wakeId);
+    stamped = deps.enqueue(row.toAgentId, id);
+    await stampMessageRun(deps.db, id, stamped);
+    deps.runActivity?.touch(row.toAgentId, stamped);
   }
   deps.events.emit({
     type: "message",
@@ -181,7 +100,15 @@ export async function deliverAgentMessage(
     content: row.content,
     seq: row.seq,
     ...(row.kind === "notice" ? { kind: "notice" as const } : {}),
+    ...(row.kind === "reminder" ? { kind: "reminder" as const } : {}),
     at: row.createdAt.toISOString(),
   });
   return row;
+}
+
+function requireId(row: TranscriptEntry): string {
+  if (row.id === undefined) {
+    throw new Error("durable message missing id");
+  }
+  return row.id;
 }

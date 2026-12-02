@@ -1,4 +1,4 @@
-/** One step against the wake: call the model, run its tools, record the turn whole. */
+/** One step of a run: fold in what arrived, call the model on the fitted window, run its tools, record the turn whole. */
 
 import { HathError } from "../errors.js";
 import type {
@@ -10,24 +10,24 @@ import type {
 } from "../types/domain.js";
 import { INGEST_MEMORY, YIELD } from "../types/domain.js";
 import { mergeIngests } from "./memory.js";
-import type { Arrivals, AssembledContext } from "./context.js";
+import type { AssembledContext } from "./context.js";
 import type { ToolExecResult } from "./tools.js";
-import { CAPPED_TURN, CAPPED_TURNS_MAX, CONTINUE_TURN, type Wake } from "./wake.js";
+import { CAPPED_TURN, CAPPED_TURNS_MAX, CONTINUE_TURN, type ContextWindow } from "./window.js";
 
 const TERMINATED = "stopped";
 
-/** What a run needs to take steps against its wake. */
+/** What a run needs to take steps against the agent's window. */
 export type StepDeps = {
   agentId: string;
-  wake: Wake;
+  window: ContextWindow;
   /** `any` forces a tool call (the router); `auto` lets the model think before acting (an agent: a forced call skips thinking on Anthropic models). */
   toolChoice: "auto" | "any";
   /** True tags each model turn with its provider so Dwar can translate another provider's turns; the router's, on a context-free endpoint, go untagged. */
   tagTurns: boolean;
-  /** The system prompt, the tools and the windowed thread. */
+  /** The system prompt and the tools. */
   assemble: () => Promise<AssembledContext>;
-  /** Thread entries newer than `afterSeq`, folded into a turn (see context.ts arrivalsSince). */
-  arrivalsSince: (afterSeq: number) => Arrivals;
+  /** Messages to the agent newer than `afterSeq`, as it reads them (see context.ts arrivalsSince). */
+  arrivalsSince: (afterSeq: number) => { texts: string[]; throughSeq: number };
   /** The Dwar chat call; the signal aborts the request in flight. */
   call: (request: DwarChatRequest, signal?: AbortSignal) => Promise<DwarChatResponse>;
   executeTool: (call: DwarToolUseBlock) => Promise<ToolExecResult>;
@@ -35,49 +35,21 @@ export type StepDeps = {
   logResponse: (response: DwarChatResponse) => Promise<void>;
   /** Writes the `tool_result` log row with the tool's name. */
   logToolResult: (call: DwarToolUseBlock, result: ToolExecResult) => Promise<void>;
-  /**
-   * What happens to a turn of text and no tool call (see send.ts replyWithText): true when the
-   * text was taken as the agent's answer, which ends the run. Absent for the router, whose text is thought.
-   */
-  replyWithText?: (text: string) => Promise<boolean>;
 };
 
-/**
- * syncWake freezes the system and the thread on the wake's first call, followed by the wake
- * header (see header.ts), the job's earlier steps (see continuation.ts) and what arrived
- * after the last of them, so the arrival that woke the agent is read last; after that,
- * messages that landed since are appended once, where they arrived.
- */
-export function syncWake(deps: StepDeps, assembled: AssembledContext): void {
-  if (!deps.wake.started) {
-    deps.wake.begin(assembled.system, assembled.thread, assembled.throughSeq);
-    if (assembled.header !== undefined) {
-      deps.wake.push({ message: { role: "user", content: assembled.header } });
-    }
-    if (assembled.continued !== undefined) {
-      deps.wake.push(...assembled.continued);
-    }
-    if (assembled.arrived !== undefined) {
-      deps.wake.push({ message: assembled.arrived });
-    }
-    return;
-  }
-  const arrived = deps.arrivalsSince(deps.wake.throughSeq);
-  if (arrived.turn !== null) {
-    deps.wake.push({ message: arrived.turn });
-  }
-  deps.wake.advance(arrived.throughSeq);
+/** prepareStep reads the system and tools and appends what arrived since the last step to the window. */
+export async function prepareStep(deps: StepDeps): Promise<AssembledContext> {
+  const assembled = await deps.assemble();
+  const arrived = deps.arrivalsSince(deps.window.throughSeq);
+  deps.window.pushMessages(arrived.texts, arrived.throughSeq);
+  return assembled;
 }
 
-/**
- * The request a step sends: the wake's frozen system, its tools, and its view of the wake,
- * trimmed to the token ceiling.
- */
+/** The request a step sends: the system, the tools, and the window fitted under the prompt limit (see window.ts). */
 export function stepRequest(deps: StepDeps, assembled: AssembledContext): DwarChatRequest {
-  deps.wake.fit(assembled.tools);
   return {
-    system: deps.wake.system,
-    messages: deps.wake.view(),
+    system: assembled.system,
+    messages: deps.window.fit(assembled, new Date()),
     tools: assembled.tools,
     tool_choice: deps.toolChoice,
   };
@@ -89,7 +61,7 @@ const EMPTY_TURN_RETRIES = 1;
 /**
  * callModel makes the model call and logs the response, asking once more when the
  * model returned an empty turn (no thinking, text or call), which Gemini did now and
- * then: three wakes failed that way between 2026-10-14 and 2026-10-16. Null when `signal`
+ * then: three runs failed that way between 2026-10-14 and 2026-10-16. Null when `signal`
  * aborted while the call was out: the response is dropped unlogged.
  */
 export async function callModel(
@@ -110,25 +82,24 @@ export async function callModel(
 }
 
 /**
- * runStep records one model turn and its tool results on the wake, with what the
- * call measured (see Wake.measure) and what the turn cost to write. A turn with
- * no tool call is either the answer (see send.ts replyWithText) or is kept and followed
- * by a neutral continue turn, so the agent keeps going; only yield (or a stop) ends it. An
- * empty turn fails the run. Returns true when the run should exit.
+ * runStep records one model turn and its tool results in the window, with what the call
+ * measured (see ContextWindow.measure). A turn with no tool call is followed by a continue note,
+ * so the agent keeps going; only yield (or a stop) ends it. An empty turn fails the run. Returns
+ * true when the run should exit.
  */
 export async function runStep(
   deps: StepDeps,
   response: DwarChatResponse,
   isStopped: () => boolean,
 ): Promise<boolean> {
-  deps.wake.measure(response.usage);
+  deps.window.measure(response.usage);
   const outputTokens = response.usage.output_tokens;
   const assistant: DwarMessage = deps.tagTurns ? { role: "assistant", content: response.content, provider: response.provider } : { role: "assistant", content: response.content };
   const uses = response.content.filter(
     (block): block is DwarToolUseBlock => block.type === "tool_use",
   );
 
-  const capped = deps.wake.noteTurn(uses.length === 0 && response.stop_reason === "max_tokens");
+  const capped = deps.window.noteTurn(uses.length === 0 && response.stop_reason === "max_tokens");
   if (capped >= CAPPED_TURNS_MAX) {
     throw new HathError(
       502,
@@ -143,21 +114,11 @@ export async function runStep(
     if (response.content.length === 0) {
       throw new HathError(502, "dwar", "model returned an empty turn");
     }
-    const text = response.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n").trim();
-    if (text !== "" && deps.replyWithText !== undefined && (await deps.replyWithText(text))) {
-      deps.wake.push({ message: assistant, outputTokens });
-      deps.wake.markYield();
-      return true;
-    }
-    deps.wake.push(
-      { message: assistant, outputTokens },
-      { message: { role: "user", content: capped > 0 ? CAPPED_TURN : CONTINUE_TURN } },
-    );
+    deps.window.pushStep(assistant, { note: capped > 0 ? CAPPED_TURN : CONTINUE_TURN }, outputTokens);
     return false;
   }
 
   const results: DwarToolResultBlock[] = [];
-  const states: Record<string, string> = {};
   let yielded = false;
   let stopped = false;
   const merged = mergeIngests(uses.filter((call) => call.name === INGEST_MEMORY));
@@ -180,16 +141,13 @@ export async function runStep(
       content: result.modelContent ?? result.content,
       is_error: result.isError,
     });
-    if (result.state !== undefined) {
-      states[call.id] = result.state;
-    }
     if (isStopped() && call.name !== YIELD) {
       stopped = true;
     }
   }
-  deps.wake.push({ message: assistant, outputTokens }, { message: { role: "user", content: results }, states });
+  deps.window.pushStep(assistant, { results }, outputTokens);
   if (yielded) {
-    deps.wake.markYield();
+    deps.window.markYield();
   }
   return yielded || stopped || isStopped();
 }

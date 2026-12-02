@@ -1,7 +1,6 @@
 /**
  * The activity record: what an agent did, written by hath from tool results and never by the
- * agent. The wake header lists the last day of it (see header.ts) and `my_activity` reads it,
- * so "when did you last read D2L" is answered from a record, not from memory or logs.
+ * agent. `my_activity` reads it, so "when did you last read D2L" is answered from a record, not from memory or logs.
  */
 
 import { randomUUID } from "node:crypto";
@@ -10,7 +9,6 @@ import { and, desc, eq, gte, ilike, type SQL } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agentActivity, type ActivityRow } from "../db/schema.js";
 import type { ActivityKind } from "../types/domain.js";
-import { PROSE_CHARS_PER_TOKEN } from "./wake.js";
 
 /** How much of a read's answer, and of a sent message, an activity row keeps. */
 const READ_DIGEST_CHARS = 300;
@@ -29,15 +27,14 @@ export function clip(text: string, limit: number): string {
   return line.length <= limit ? line : `${line.slice(0, limit)}…`;
 }
 
-/** recordActivity writes one row of what `agentId` did, in job `jobId` (null for none). */
+/** recordActivity writes one row of what `agentId` did. */
 export async function recordActivity(
   db: Db,
-  row: { agentId: string; jobId: string | null; kind: ActivityKind; subject: string; digest: string; at?: Date },
+  row: { agentId: string; kind: ActivityKind; subject: string; digest: string; at?: Date },
 ): Promise<void> {
   await db.insert(agentActivity).values({
     id: randomUUID(),
     agentId: row.agentId,
-    jobId: row.jobId,
     kind: row.kind,
     subject: row.subject,
     digest: row.digest,
@@ -128,14 +125,6 @@ export function recallDigestRow(
 /** sendRow is the activity row for a message sent to `to` (null is Ankur). */
 export function sendRow(to: string | null, content: string): Pick<ActivityRow, "kind" | "subject" | "digest"> {
   return { kind: "send", subject: to ?? "ankur", digest: clip(content, SEND_DIGEST_CHARS) };
-}
-
-/**
- * activityBudgetChars is how many characters the activity list may take: `share` of the
- * prompt ceiling, which is `ceilingTokens` tokens.
- */
-export function activityBudgetChars(ceilingTokens: number, share: number): number {
-  return Math.floor(ceilingTokens * share * PROSE_CHARS_PER_TOKEN);
 }
 
 /** One activity row as a line: "site_read d2l.msu.edu 4:34 AM (digest)". */

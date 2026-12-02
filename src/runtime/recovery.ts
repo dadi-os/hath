@@ -1,137 +1,34 @@
 /**
- * Boot recovery for wakes a Hath restart cut short. Run state (wakes, locks, interrupts) lives
- * in memory, so a deploy, reboot or crash ends every running wake without a word. The audit log
- * still shows it: since the agent's last runtime report, an agent whose last step is not a yield,
- * or a message that no step followed, belongs to a wake that never finished.
+ * Boot recovery for runs a Hath restart cut short. Run state (locks, interrupts, windows) lives
+ * in memory, so a deploy, reboot or crash ends every running run without a word; its row is
+ * still open at boot. Each is closed with an error, then:
  *
- * An agent that had only received a message — no step had started — is simply woken to handle
- * it. Anything further along is never replayed: a click or submit may already have happened, so
- * hath sends a notice to the agent's current requester (whoever it is working for, Ankur
- * included), naming its last step. The notice does not wake the requester, and it is sent only
- * when the wake's last step falls inside `[runtime].recovery_window_minutes` of boot: a wake
- * that died long before the restart is stale, and reporting it would restart work nobody is
- * waiting on. Notices never count as messages waiting to be handled, so one boot's notices do
- * not wake anyone on the next, and an agent's notice from its own helper is not a runtime
- * report: its wake may still be running.
+ * A run that logged nothing (no model call had returned) is simply queued again, so the agent
+ * reads what started it. Anything further along is never replayed: a click or submit may already
+ * have happened, so the agent gets a notice from hath naming its last step, which wakes it to
+ * check its log and carry on. That notice goes only when the run's last step falls inside
+ * `[runtime].recovery_window_minutes` of boot: a run that died long before the restart is stale,
+ * and reporting it would restart work nobody is waiting on.
  */
 
-import { randomUUID } from "node:crypto";
 import { formatISO } from "date-fns";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { currentRequester } from "../db/messages.js";
-import { agentLogs } from "../db/schema.js";
-import { closeInterruptedWakes, insertWake } from "../db/wakes.js";
-import type { DwarResponseBlock, WakeOrigin } from "../types/domain.js";
-import {
-  deliverAgentMessage,
-  type DeliverDeps,
-} from "./deliver.js";
+import { agentLogs, agents } from "../db/schema.js";
+import { closeInterruptedRuns } from "../db/runs.js";
+import type { DwarResponseBlock } from "../types/domain.js";
+import type { DeliverDeps } from "./deliver.js";
 import type { RuntimeLog } from "./engine.js";
+import { rewake } from "./rewake.js";
 
-/** Why a wake the restart cut short ended, as its row records it. */
+/** Why a run the restart cut short ended, as its row records it. */
 const RESTART_ERROR = "interrupted by a hath restart";
-
-/** What a wake started or reported by boot recovery is recorded as. */
-const RECOVERY_ORIGIN: WakeOrigin = { kind: "recovery", ref: null, openedByMessageId: null };
-
-/** One active agent whose audit log shows a wake that never finished. */
-type InterruptedWake = {
-  agent_id: string;
-  /** The agent's last step was not a yield or a stop. */
-  cut: boolean;
-  /** A message arrived after the agent's last model call. */
-  unhandled: boolean;
-  /** The newest audit row since the agent's last notice. */
-  last_at: Date;
-};
-
-/**
- * findInterruptedWakes reads, for every active agent, its audit rows since its
- * last runtime report and returns the agents whose wake never finished.
- */
-async function findInterruptedWakes(db: Db): Promise<InterruptedWake[]> {
-  const rows = await db.execute<InterruptedWake>(sql`
-    with reported as (
-      select from_agent_id as agent_id, max(created_at) as at
-      from messages
-      where kind = 'notice' and from_agent_id is not null and to_agent_id is distinct from from_agent_id
-      group by from_agent_id
-    ),
-    recent as (
-      select l.*
-      from agent_logs l
-      join agents a on a.id = l.agent_id and a.active
-      left join reported r on r.agent_id = l.agent_id
-      where r.at is null or l.created_at > r.at
-    ),
-    touches as (
-      select from_agent_id as agent_id, created_at, false as received
-      from messages
-      where from_agent_id is not null and kind <> 'utterance'
-      union all
-      select to_agent_id, created_at, kind = 'message'
-      from messages
-      where to_agent_id is not null and kind <> 'utterance'
-    ),
-    recent_touches as (
-      select t.*
-      from touches t
-      join agents a on a.id = t.agent_id and a.active
-      left join reported r on r.agent_id = t.agent_id
-      where r.at is null or t.created_at > r.at
-    ),
-    touch_summary as (
-      select
-        agent_id,
-        max(created_at) as last_at,
-        max(created_at) filter (where received) as received_at
-      from recent_touches
-      group by agent_id
-    ),
-    log_summary as (
-      select
-        agent_id,
-        max(created_at) as last_at,
-        max(created_at) filter (where event = 'response') as responded_at,
-        max(created_at) filter (
-          where event = 'tool_result'
-            and (payload->>'name' = 'yield' or payload->>'terminated' = 'true')
-        ) as end_at
-      from recent
-      group by agent_id
-    ),
-    summary as (
-      select
-        coalesce(l.agent_id, t.agent_id) as agent_id,
-        greatest(l.last_at, t.last_at) as last_at,
-        t.received_at,
-        l.responded_at,
-        l.last_at as step_at,
-        l.end_at
-      from log_summary l
-      full join touch_summary t on t.agent_id = l.agent_id
-    ),
-    flags as (
-      select
-        agent_id,
-        last_at,
-        coalesce(step_at > coalesce(end_at, '-infinity'), false) as cut,
-        coalesce(received_at > coalesce(responded_at, '-infinity'), false) as unhandled
-      from summary
-    )
-    select * from flags
-    where cut or unhandled
-    order by agent_id
-  `);
-  return [...rows];
-}
 
 /**
  * lastStep describes where the agent stopped: a tool it had started
  * whose result was never recorded, or the last tool that did finish.
  */
-async function lastStep(db: Db, agentId: string): Promise<string> {
+export async function lastStep(db: Db, agentId: string): Promise<string> {
   const [last] = await db
     .select({ event: agentLogs.event, payload: agentLogs.payload, createdAt: agentLogs.createdAt })
     .from(agentLogs)
@@ -143,73 +40,48 @@ async function lastStep(db: Db, agentId: string): Promise<string> {
   }
   const at = formatISO(last.createdAt);
   if (last.event === "tool_result") {
-    return `Its last finished step was ${String(last.payload.name)} at ${at}.`;
+    return `Your last finished step was ${String(last.payload.name)} at ${at}.`;
   }
   const started = (last.payload.content as DwarResponseBlock[])
     .filter((block) => block.type === "tool_use")
     .map((block) => block.name);
   if (started.length === 0) {
-    return `It was mid-thought at ${at}.`;
+    return `You were mid-thought at ${at}.`;
   }
-  return `It had started ${started.join(", ")} at ${at} and no result was recorded, so that may or may not have run.`;
+  return `You had started ${started.join(", ")} at ${at} and no result was recorded, so that may or may not have run.`;
 }
 
 /**
- * recoverInterruptedWakes runs once at boot, before anything else wakes an
- * agent: it wakes agents that only had a message waiting and has every agent
- * caught mid-wake report to its current requester. Wakes the restart left open are
- * closed with an error first, and each report gets a `recovery` wake row carrying what
- * was cut.
+ * recoverInterruptedRuns runs once at boot, before anything else starts an agent: it closes the
+ * runs the restart left open, queues again those that had not logged a step, and tells each
+ * agent caught mid-run, recently, where it stopped.
  */
-export async function recoverInterruptedWakes(
-  deps: DeliverDeps & { log: RuntimeLog; recoveryWindowMinutes: number },
-): Promise<void> {
-  const closed = await closeInterruptedWakes(deps.db, RESTART_ERROR);
-  deps.log.info({ code: "wakes_closed", wakes: closed }, "closed the wakes a restart left open");
+export async function recoverInterruptedRuns(deps: DeliverDeps & { log: RuntimeLog; recoveryWindowMinutes: number }): Promise<void> {
+  const closed = await closeInterruptedRuns(deps.db, RESTART_ERROR);
+  deps.log.info({ code: "runs_closed", runs: closed.length }, "closed the runs a restart left open");
+  if (closed.length === 0) {
+    return;
+  }
+  const rows = await deps.db.select({ id: agents.id, active: agents.active }).from(agents).where(inArray(agents.id, closed.map((run) => run.agent_id)));
+  const active = new Set(rows.filter((row) => row.active).map((row) => row.id));
   const cutoff = Date.now() - deps.recoveryWindowMinutes * 60_000;
-  for (const wake of await findInterruptedWakes(deps.db)) {
-    if (!wake.cut) {
-      deps.log.info({ code: "wake_resumed", agent_id: wake.agent_id }, "restart left a message unhandled; waking the agent");
-      deps.enqueue(wake.agent_id, undefined, RECOVERY_ORIGIN);
+  for (const run of closed) {
+    if (!active.has(run.agent_id)) {
       continue;
     }
-    if (new Date(wake.last_at).getTime() < cutoff) {
-      deps.log.info(
-        { code: "wake_stale", agent_id: wake.agent_id, last_at: wake.last_at },
-        "restart found a wake that stopped long before it; not reporting it",
-      );
+    if (run.last_logged_at === null) {
+      deps.log.info({ code: "run_resumed", agent_id: run.agent_id, run_id: run.id }, "restart cut a run before its first step; queueing it again");
+      deps.enqueue(run.agent_id, run.opened_by_message_id);
       continue;
     }
-    const details: string[] = [];
-    if (wake.cut) {
-      details.push(await lastStep(deps.db, wake.agent_id));
-    }
-    if (wake.unhandled) {
-      details.push("A message it received was never handled.");
-    }
-    const now = new Date();
-    await insertWake(deps.db, {
-      id: randomUUID(),
-      agentId: wake.agent_id,
-      origin: RECOVERY_ORIGIN,
-      startedAt: now,
-      endedAt: now,
-      error: details.join(" "),
-    });
-    const requester = await currentRequester(deps.db, wake.agent_id);
-    deps.log.warn(
-      { code: "wake_interrupted", agent_id: wake.agent_id, report_to: requester },
-      "restart cut a wake short",
-    );
-    if (requester === null) {
+    if (run.last_logged_at.getTime() < cutoff) {
+      deps.log.info({ code: "run_stale", agent_id: run.agent_id, run_id: run.id, last_at: run.last_logged_at }, "restart found a run that stopped long before it; not reporting it");
       continue;
     }
-    await deliverAgentMessage(deps, {
-      fromAgentId: wake.agent_id,
-      toAgentId: requester,
-      content: `Hath restarted while ${wake.agent_id} was working, so it stopped before finishing. ${details.join(" ")} Work after its last update was not done. If you still need it, message ${wake.agent_id}; it checks its logs before redoing anything. Otherwise nothing is needed.`,
-      notice: "wake_interrupted",
-      wake: false,
+    deps.log.warn({ code: "run_interrupted", agent_id: run.agent_id, run_id: run.id }, "restart cut a run short");
+    await rewake(deps, run.agent_id, {
+      content: `Hath restarted during your run, so it stopped before finishing. ${await lastStep(deps.db, run.agent_id)} Check get_logs before redoing anything: a step may already have taken effect.`,
+      notice: "run_interrupted",
     });
   }
 }

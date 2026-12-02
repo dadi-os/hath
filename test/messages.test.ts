@@ -7,17 +7,16 @@ import { eq } from "drizzle-orm";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
 import { hydrateTranscript, insertMessage, insertUtterance, listHumanMessages, listThreads } from "../src/db/messages.js";
-import { agentLogs, agents, jobs, messages } from "../src/db/schema.js";
+import { agentLogs, agents, messages } from "../src/db/schema.js";
 import { writeAgentLog } from "../src/db/logs.js";
-import { arrivalsSince, assembleContext, type ThreadWindow, windowStart } from "../src/runtime/context.js";
+import { arrivalsSince, assembleContext } from "../src/runtime/context.js";
 import { deliverAgentMessage, deliverUserMessage } from "../src/runtime/deliver.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { EventBus } from "../src/runtime/events.js";
 import { executeTool } from "../src/runtime/tools.js";
 import { AGENT_MESSAGE_MAX_CHARS } from "../src/tools/shared.js";
-import type { WakeOrigin } from "../src/types/domain.js";
 import { TranscriptStore } from "../src/runtime/transcript.js";
-import { DATA_CHARS_PER_TOKEN, PROSE_CHARS_PER_TOKEN, systemChars } from "../src/runtime/wake.js";
+import { ContextWindow } from "../src/runtime/window.js";
 import {
   endTurn,
   
@@ -28,10 +27,9 @@ import {
   mockYaad,
   openTestDb,
   resetRuntime,
-  roomyWakeLimits,
+  roomyLimits,
   silentLog,
   testConfig,
-  wideWindow,
   loopHooks,
 } from "./helpers.js";
 
@@ -52,28 +50,27 @@ function deliverDeps(transcript: TranscriptStore) {
     db: handle.db,
     transcript,
     events: new EventBus(silentLog),
-    answerByMinutes: 5,
     enqueue: () => randomUUID(),
     preempt: () => {},
+    runOf: () => null,
   };
 }
 
-test("deliverUserMessage persists a messages row stamped with the wake it opened and writes no log row", async () => {
+test("deliverUserMessage persists a messages row stamped with the run it opened and writes no log row", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, {
     name: "persist-worker",
     systemPrompt: "you persist",
   });
   const transcript = new TranscriptStore();
-  const wakeId = randomUUID();
-  let origin: WakeOrigin | undefined;
+  const runId = randomUUID();
+  let openedBy: string | null | undefined;
   const row = await deliverUserMessage(
     {
       ...deliverDeps(transcript),
-      answerByMinutes: 5,
-      enqueue: (_agentId, _reason, given) => {
-        origin = given;
-        return wakeId;
+      enqueue: (_agentId, given) => {
+        openedBy = given;
+        return runId;
       },
     },
     agentId,
@@ -86,25 +83,18 @@ test("deliverUserMessage persists a messages row stamped with the wake it opened
   assert.equal(stored[0]?.content, "hello durable");
   assert.equal(stored[0]?.fromAgentId, null);
   assert.equal(stored[0]?.toAgentId, agentId);
-  assert.equal(stored[0]?.wakeId, wakeId);
-  const [job] = await handle.db.select().from(jobs).where(eq(jobs.agentId, agentId));
-  assert.deepEqual(origin, { kind: "message", ref: null, openedByMessageId: row.id, jobId: job?.id, jobIsNew: true });
-  assert.equal(stored[0]?.jobId, job?.id);
+  assert.equal(stored[0]?.runId, runId);
+  assert.equal(openedBy, row.id);
   assert.equal((await handle.db.select().from(agentLogs)).length, 0);
 });
 
-test("a message that wakes no one has a null wake_id", async () => {
+test("a message to Ankur is stamped with the sender's run in progress", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  const fromId = await insertAgent(handle.db, { name: "quiet-from", systemPrompt: "from" });
-  const toId = await insertAgent(handle.db, { name: "quiet-to", systemPrompt: "to" });
-  const row = await deliverAgentMessage(deliverDeps(new TranscriptStore()), {
-    fromAgentId: fromId,
-    toAgentId: toId,
-    content: "no wake",
-    wake: false,
-  });
+  const fromId = await insertAgent(handle.db, { name: "reporting-agent", systemPrompt: "from" });
+  const runId = randomUUID();
+  const row = await deliverAgentMessage({ ...deliverDeps(new TranscriptStore()), runOf: () => runId }, { fromAgentId: fromId, toAgentId: null, content: "done" });
   const [stored] = await handle.db.select().from(messages).where(eq(messages.id, row.id!));
-  assert.equal(stored?.wakeId, null);
+  assert.equal(stored?.runId, runId);
 });
 
 test("an utterance is stored apart from every conversation and never hydrates a transcript", async () => {
@@ -121,139 +111,7 @@ test("an utterance is stored apart from every conversation and never hydrates a 
   assert.equal(await hydrateTranscript(handle.db, transcript), 0);
 });
 
-test("windowStart keeps a thread under the window whole", () => {
-  assert.equal(windowStart([100, 100, 100], { chars: 1000, stepChars: 300 }), 0);
-  assert.equal(windowStart([], { chars: 1000, stepChars: 300 }), 0);
-});
-
-test("windowStart moves the start in steps, not with every message", () => {
-  const window = { chars: 1000, stepChars: 300 };
-  const sizes = Array.from({ length: 12 }, () => 100);
-  assert.equal(windowStart(sizes, window), 3);
-  assert.equal(windowStart([...sizes, 100], window), 3);
-  assert.equal(windowStart([...sizes, 100, 100], window), 6);
-});
-
-test("windowStart always shows the newest message, even when it alone overflows", () => {
-  const window = { chars: 1000, stepChars: 300 };
-  assert.equal(windowStart([5000], window), 0);
-  assert.equal(windowStart([100, 5000], window), 1);
-});
-
-test("assembleContext keeps an open job's messages whole and cuts a rolling window of the rest", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, {
-    name: "window-worker",
-    systemPrompt: "system",
-  });
-  const transcript = new TranscriptStore();
-  const deps = deliverDeps(transcript);
-  for (let i = 0; i < 6; i++) {
-    await deliverUserMessage(deps, agentId, `m-${i} ${"x".repeat(100)}`);
-  }
-  const assemble = (window: ThreadWindow) =>
-    assembleContext({
-      db: handle.db,
-      serviceRoot: config.serviceRoot,
-      agentId,
-      transcript,
-      window,
-      continuation: null,
-    });
-
-  const whole = await assemble(wideWindow);
-  const thread = whole.thread;
-  assert.equal(thread.length, 6);
-
-  const narrow = await assemble({ chars: 500, stepChars: 200, budgetTokens: 10_000_000 });
-  assert.deepEqual(narrow.thread, thread, "the messages of an open job are shown whole however narrow the window");
-
-  await handle.sql`UPDATE jobs SET state = 'done' WHERE agent_id = ${agentId}`;
-  const closed = await assemble({ chars: 500, stepChars: 200, budgetTokens: 10_000_000 });
-  const sizes = thread.map((m) => String(m.content).length);
-  const start = windowStart(sizes, { chars: 500, stepChars: 125 });
-  assert.ok(start > 0);
-  assert.deepEqual(closed.thread, thread.slice(start));
-  assert.match(String(closed.thread.at(-1)?.content), /\nm-5 /);
-  assert.equal(closed.throughSeq, whole.throughSeq);
-});
-
-test("a continuation's thread stops at the job's last logged step, and what arrived after it comes folded as arrived", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { name: "split-worker", systemPrompt: "system" });
-  const transcript = new TranscriptStore();
-  const deps = deliverDeps(transcript);
-  await deliverUserMessage(deps, agentId, "read D2L for the project dates");
-  const [job] = await handle.db.select().from(jobs).where(eq(jobs.agentId, agentId));
-  const wakeId = randomUUID();
-  await handle.db.insert(agentLogs).values([
-    { id: randomUUID(), agentId, jobId: job!.id, wakeId, event: "response", payload: { provider: "anthropic", content: [{ type: "tool_use", id: "s1", name: "steer_browser", input: { message: "read D2L" } }] } },
-    { id: randomUUID(), agentId, jobId: job!.id, wakeId, event: "tool_result", payload: { tool_use_id: "s1", content: "{\"id\":\"task/browser/1\"}", is_error: false } },
-  ]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  await deliverAgentMessage(deps, { fromAgentId: agentId, toAgentId: agentId, content: "Helper finished (task/browser/1):\nProject 2 is due Nov 20.", notice: "helper", jobId: job!.id });
-
-  const context = await assembleContext({
-    db: handle.db,
-    serviceRoot: config.serviceRoot,
-    agentId,
-    transcript,
-    window: wideWindow,
-    continuation: { wakeId: randomUUID(), jobId: job!.id, filesDir: "/files" },
-  });
-
-  assert.equal(context.continued?.length, 2, "the job's earlier step and its result");
-  const before = JSON.stringify(context.thread);
-  assert.match(before, /read D2L for the project dates/);
-  assert.doesNotMatch(before, /Helper finished/);
-  assert.equal(context.arrived?.role, "user");
-  assert.match(String(context.arrived?.content), /^\[Arrived since your last step\]\n\n\[Notice from hath[^\n]*\n[^\n]*Helper finished \(task\/browser\/1\):\nProject 2 is due Nov 20\./);
-
-  const fresh = await assembleContext({
-    db: handle.db,
-    serviceRoot: config.serviceRoot,
-    agentId,
-    transcript,
-    window: wideWindow,
-    continuation: null,
-  });
-  assert.equal(fresh.arrived, undefined, "a wake that continues no job keeps its whole thread in place");
-  assert.match(JSON.stringify(fresh.thread), /Helper finished/);
-});
-
-test("assembleContext shortens the window to the room its token budget leaves after the system and tools", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, {
-    name: "budget-worker",
-    systemPrompt: "system",
-  });
-  const transcript = new TranscriptStore();
-  const deps = deliverDeps(transcript);
-  for (let i = 0; i < 6; i++) {
-    await deliverUserMessage(deps, agentId, `m-${i} ${"x".repeat(100)}`);
-  }
-  const assemble = (budgetTokens: number) =>
-    assembleContext({
-      db: handle.db,
-      serviceRoot: config.serviceRoot,
-      agentId,
-      transcript,
-      window: { ...wideWindow, budgetTokens },
-      continuation: null,
-    });
-
-  const whole = await assemble(wideWindow.budgetTokens);
-  const thread = whole.thread;
-  assert.equal(thread.length, 6);
-  const fixedTokens =
-    Math.ceil(systemChars(whole.system) / PROSE_CHARS_PER_TOKEN) +
-    Math.ceil(JSON.stringify(whole.tools).length / DATA_CHARS_PER_TOKEN);
-
-  const full = await assemble(fixedTokens);
-  assert.deepEqual(full.thread, thread.slice(-1), "even an open job's messages give way to the room the ceiling leaves");
-});
-
-test("messages arriving mid-wake join the wake after it and never rewrite earlier turns", async () => {
+test("messages arriving mid-run join the window after it, one turn each, and never rewrite earlier turns", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, {
     name: "arrival-worker",
@@ -264,24 +122,15 @@ test("messages arriving mid-wake join the wake after it and never rewrite earlie
   await deliverUserMessage(deps, agentId, "find Oliver Chen");
 
   const { runAgentLoop } = await import("../src/runtime/loop.js");
-  const { Wake } = await import("../src/runtime/wake.js");
   const requests: { messages: unknown[] }[] = [];
   let turn = 0;
   await runAgentLoop({
     ...loopHooks(),
     agentId,
-    wake: new Wake(roomyWakeLimits),
+    window: Object.assign(new ContextWindow(roomyLimits), { loaded: true }),
     toolChoice: "auto",
     tagTurns: true,
-    assemble: () =>
-      assembleContext({
-        window: wideWindow,
-        continuation: null,
-        db: handle.db,
-        serviceRoot: config.serviceRoot,
-        agentId,
-        transcript,
-      }),
+    assemble: () => assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId }),
     arrivalsSince: (afterSeq) => arrivalsSince(transcript, agentId, afterSeq),
     call: async (request) => {
       requests.push(structuredClone(request));
@@ -315,7 +164,7 @@ test("messages arriving mid-wake join the wake after it and never rewrite earlie
   assert.equal(arrival.role, "user");
   assert.ok(typeof arrival.content === "string");
   assert.ok(arrival.content.includes("status?"));
-  assert.match(arrival.content, /· job #\d+\]/, "an arrival names its job");
+  assert.match(arrival.content, /^\[From: Ankur · [^\]]+\]\nstatus\?$/, "an arrival is labelled with who and when");
   assert.ok(!arrival.content.includes("on it"), "the agent's own send is no arrival");
   assert.ok(first!.messages.every((m) => !JSON.stringify(m).includes("status?")));
 });
@@ -337,10 +186,9 @@ test("hydrateTranscript restores durable rows into TranscriptStore", async () =>
   const second = new TranscriptStore();
   const loaded = await hydrateTranscript(handle.db, second);
   assert.equal(loaded, 2);
-  const entries = second.transcriptFor(agentId);
-  assert.equal(entries.length, 2);
+  const entries = second.inboundAfter(agentId, 0);
+  assert.equal(entries.length, 1, "only what reached the agent is in its inbox");
   assert.equal(entries[0]?.content, "before restart");
-  assert.equal(entries[1]?.content, "reply before restart");
 });
 
 test("GET /threads and GET /agents/:id/messages return human-thread history", async () => {
@@ -380,9 +228,9 @@ test("GET /threads and GET /agents/:id/messages return human-thread history", as
       db: handle.db,
       transcript: runtime.transcript,
       events: runtime.events,
-      answerByMinutes: 5,
       enqueue: runtime.enqueue,
       preempt: runtime.deliver.preempt,
+      runOf: runtime.runOf,
     },
     { fromAgentId: agentId, toAgentId: null, content: "pong" },
   );
@@ -484,7 +332,7 @@ test("an agent's system is the shared block, byte-identical for every agent, the
   const childId = await insertAgent(handle.db, { id: "routing-child", systemPrompt: "child charter", parentAgentId: parentId });
   await insertAgent(handle.db, { id: "routing-worker-1", systemPrompt: "one job", parentAgentId: childId });
   const contextOf = (agentId: string) =>
-    assembleContext({ window: wideWindow, continuation: null, db: handle.db, serviceRoot: config.serviceRoot, agentId, transcript: new TranscriptStore() });
+    assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId });
   const childCtx = await contextOf(childId);
   const parentCtx = await contextOf(parentId);
 
@@ -697,9 +545,9 @@ test("POST /agents/:id/read marks a thread read across devices and /threads coun
     db: handle.db,
     transcript: runtime.transcript,
     events: runtime.events,
-    answerByMinutes: 5,
     enqueue: runtime.enqueue,
     preempt: runtime.deliver.preempt,
+    runOf: runtime.runOf,
   };
   await deliverUserMessage(deps, agentId, "ping");
   const first = await deliverAgentMessage(deps, { fromAgentId: agentId, toAgentId: null, content: "one" });

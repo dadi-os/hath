@@ -65,9 +65,7 @@ export class PresenceFeed {
   private touchedBy(event: RuntimeEvent): string[] {
     switch (event.type) {
       case "run_started":
-      case "run_finished":
-      case "run_failed":
-      case "wake_ended":
+      case "run_ended":
       case "agent_spawned":
       case "agent_modified":
         return [event.agent_id];
@@ -136,7 +134,7 @@ export function newestBytes(text: string, max: number): string {
 /** One agent's model call in flight, as its thoughts go out; the handle its hooks report through. */
 export type ThoughtStep = {
   agentId: string;
-  wakeId: string;
+  runId: string;
   step: number;
   startedAt: Date;
   /** The call's summarized thinking so far, the newest {@link THINKING_MAX_BYTES}. */
@@ -148,7 +146,7 @@ export type ThoughtStep = {
   timer: NodeJS.Timeout | undefined;
 };
 
-/** The step an agent's running wake has in flight, as `GET /agents/:id/wakes/:wake_id` shows it. */
+/** The step an agent's running run has in flight, as `GET /agents/:id/runs/:run_id` shows it. */
 export type InFlightThought = { step: number; thinking: string; started_at: string };
 
 /**
@@ -156,7 +154,7 @@ export type InFlightThought = { step: number; thinking: string; started_at: stri
  * thinking: at most one per agent per interval, leading and trailing, so the newest text goes out.
  * Each carries the step's whole thinking so far (`thinking`, its newest 32 KB), a tail of it for
  * older clients (`text`, see thoughtTail), and `seq` from 1 per step; the first after a retried
- * attempt carries `reset: true` and `seq` 1. `step` counts the wake's model calls from 1. Only the
+ * attempt carries `reset: true` and `seq` 1. `step` counts the run's model calls from 1. Only the
  * call in flight is held, one buffer per agent, dropped when the call ends; its thinking is written
  * whole with its response row, as before. A call that ends drops its pending event, so a finished
  * step never sends a late thought.
@@ -164,7 +162,7 @@ export type InFlightThought = { step: number; thinking: string; started_at: stri
 export class ThoughtFeed {
   private readonly steps = new Map<string, ThoughtStep>();
   private readonly lastSent = new Map<string, number>();
-  private readonly wakeSteps = new Map<string, number>();
+  private readonly runSteps = new Map<string, number>();
 
   constructor(
     private readonly events: EventBus,
@@ -172,18 +170,18 @@ export class ThoughtFeed {
   ) {}
 
   /**
-   * stepStarted begins `agentId`'s next model call in wake `wakeId` and returns its handle; a call
+   * stepStarted begins `agentId`'s next model call in run `runId` and returns its handle; a call
    * still settling (one a preempt cancelled) no longer counts. Every other method acts only while
    * its handle is the agent's current call.
    */
-  stepStarted(agentId: string, wakeId: string): ThoughtStep {
+  stepStarted(agentId: string, runId: string): ThoughtStep {
     const previous = this.steps.get(agentId);
     if (previous !== undefined) {
       this.stepEnded(previous);
     }
-    const number = (this.wakeSteps.get(wakeId) ?? 0) + 1;
-    this.wakeSteps.set(wakeId, number);
-    const step: ThoughtStep = { agentId, wakeId, step: number, startedAt: new Date(), thinking: "", seq: 0, reset: false, timer: undefined };
+    const number = (this.runSteps.get(runId) ?? 0) + 1;
+    this.runSteps.set(runId, number);
+    const step: ThoughtStep = { agentId, runId, step: number, startedAt: new Date(), thinking: "", seq: 0, reset: false, timer: undefined };
     this.steps.set(agentId, step);
     return step;
   }
@@ -223,15 +221,15 @@ export class ThoughtFeed {
     }
   }
 
-  /** wakeEnded forgets a wake's step count. */
-  wakeEnded(wakeId: string): void {
-    this.wakeSteps.delete(wakeId);
+  /** runEnded forgets a run's step count. */
+  runEnded(runId: string): void {
+    this.runSteps.delete(runId);
   }
 
-  /** inFlight is the step `agentId` has in flight in wake `wakeId`, or null when it has none. */
-  inFlight(agentId: string, wakeId: string): InFlightThought | null {
+  /** inFlight is the step `agentId` has in flight in run `runId`, or null when it has none. */
+  inFlight(agentId: string, runId: string): InFlightThought | null {
     const step = this.steps.get(agentId);
-    if (step === undefined || step.wakeId !== wakeId) {
+    if (step === undefined || step.runId !== runId) {
       return null;
     }
     return { step: step.step, thinking: step.thinking, started_at: step.startedAt.toISOString() };
@@ -252,7 +250,7 @@ export class ThoughtFeed {
     this.events.emit({
       type: "agent_thought",
       agent_id: step.agentId,
-      wake_id: step.wakeId,
+      run_id: step.runId,
       step: step.step,
       text,
       thinking: step.thinking,

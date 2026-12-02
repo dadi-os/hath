@@ -8,7 +8,7 @@ import type { AgentIcon } from "../src/agent-icon.js";
 import type { DwarChatRequest, DwarChatResponse, HelperLogEntry } from "../src/types/domain.js";
 import type { DwarClient, DwarStreamHooks } from "../src/dwar/client.js";
 import { Interrupts } from "../src/runtime/interrupts.js";
-import type { WakeLimits } from "../src/runtime/wake.js";
+import type { WindowLimits } from "../src/runtime/window.js";
 import type {
   ControlRequest,
   GharClient,
@@ -45,18 +45,8 @@ export function testConfig(): Config {
   return loadConfig();
 }
 
-/** A thread window wide enough that tests see the whole thread. */
-export const wideWindow = { chars: 1_000_000, stepChars: 1_000, budgetTokens: 10_000_000 };
-
-/** Wake limits no test wake reaches, for tests that are not about clearing tool results. */
-export const roomyWakeLimits: WakeLimits = {
-  toolResultsMaxChars: 1_000_000,
-  toolResultsKeptChars: 500_000,
-  supersedeWindowTurns: 8,
-  promptCeilingTokens: 10_000_000,
-  promptTrimTokens: 1_000_000,
-  filesDir: "/files",
-};
+/** Window limits no test window reaches, for tests that are not about fitting the prompt. */
+export const roomyLimits: WindowLimits = { limitTokens: 10_000_000, marginTokens: 0, trimTokens: 0, filesDir: "/files" };
 
 export const silentLog = {
   error() {},
@@ -559,14 +549,12 @@ export async function insertAgent(
 }
 
 /**
- * The agent loop's hooks, doing nothing: an agent with no watch, no job to remind about and
- * nothing pending. Each call has its own interrupts, so a test can preempt or stop its loop.
+ * The agent loop's hooks, doing nothing: an agent with no watch and nothing pending. Each call has its own interrupts, so a test can preempt or stop its loop.
  */
 export function loopHooks() {
   return {
     interrupts: new Interrupts(),
     woke: async () => {},
-    yieldReminder: async () => null,
     watchPending: async () => {},
     logAborted: async () => {},
   };

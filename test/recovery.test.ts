@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { and, eq } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 import { migrate } from "../src/db/migrate.js";
-import { agentLogs, agents, messages, wakes } from "../src/db/schema.js";
+import { agentLogs, agents, messages, runs } from "../src/db/schema.js";
 import { EventBus } from "../src/runtime/events.js";
-import { recoverInterruptedWakes } from "../src/runtime/recovery.js";
+import { recoverInterruptedRuns } from "../src/runtime/recovery.js";
 import { TranscriptStore } from "../src/runtime/transcript.js";
 import type { LogEvent } from "../src/types/domain.js";
 import { insertAgent, openTestDb, resetRuntime, silentLog, testConfig } from "./helpers.js";
@@ -21,106 +21,66 @@ after(async () => {
   await handle.close();
 });
 
-/** seedLog writes one audit row `secondsAgo` before now, so rows sort in the order a test lists them. */
-async function seedLog(
-  agentId: string,
-  event: LogEvent,
-  payload: Record<string, unknown>,
-  secondsAgo: number,
-): Promise<void> {
-  await handle.db.insert(agentLogs).values({
-    id: randomUUID(),
-    agentId,
-    event,
-    payload,
-    createdAt: new Date(Date.now() - secondsAgo * 1000),
-  });
+/** seedRun writes a run left open by a restart, started `secondsAgo` before now. */
+async function seedRun(agentId: string, secondsAgo: number, openedBy: string | null = null): Promise<string> {
+  const id = randomUUID();
+  await handle.db.insert(runs).values({ id, agentId, openedByMessageId: openedBy, startedAt: new Date(Date.now() - secondsAgo * 1000) });
+  return id;
 }
 
-/** seedMessage stores a message `secondsAgo` before now; a null sender is Ankur. */
-async function seedMessage(from: string | null, to: string, content: string, secondsAgo: number): Promise<void> {
-  await handle.db.insert(messages).values({
-    id: randomUUID(),
-    fromAgentId: from,
-    toAgentId: to,
-    content,
-    createdAt: new Date(Date.now() - secondsAgo * 1000),
-  });
+/** seedLog writes one audit row of run `runId` `secondsAgo` before now. */
+async function seedLog(agentId: string, runId: string, event: LogEvent, payload: Record<string, unknown>, secondsAgo: number): Promise<void> {
+  await handle.db.insert(agentLogs).values({ id: randomUUID(), agentId, runId, event, payload, createdAt: new Date(Date.now() - secondsAgo * 1000) });
 }
 
-test("boot recovery reports a recent wake cut mid-tool once without waking its requester, wakes a waiting message, and leaves stale, finished and retired agents alone", async () => {
+test("boot recovery closes open runs, tells an agent cut recently mid-step where it stopped, queues a run that had not stepped again, and leaves stale, finished and retired ones alone", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  const parentId = await insertAgent(handle.db, { id: "recovery-parent", systemPrompt: "parent" });
-  const cutId = await insertAgent(handle.db, { id: "recovery-cut", systemPrompt: "cut", parentAgentId: parentId });
+  const cutId = await insertAgent(handle.db, { id: "recovery-cut", systemPrompt: "cut" });
   const waitingId = await insertAgent(handle.db, { id: "recovery-waiting", systemPrompt: "waiting" });
   const doneId = await insertAgent(handle.db, { id: "recovery-done", systemPrompt: "done" });
   const retiredId = await insertAgent(handle.db, { id: "recovery-retired", systemPrompt: "retired" });
-  const staleId = await insertAgent(handle.db, { id: "recovery-stale", systemPrompt: "stale", parentAgentId: parentId });
+  const staleId = await insertAgent(handle.db, { id: "recovery-stale", systemPrompt: "stale" });
   await handle.db.update(agents).set({ active: false }).where(eq(agents.id, retiredId));
 
-  await seedMessage(parentId, cutId, "click it", 60);
-  await seedLog(cutId, "response", { content: [] }, 59);
-  await seedLog(cutId, "tool_result", { name: "yield", is_error: false, content: '{"yielded":true}' }, 57);
-  await seedLog(
-    cutId,
-    "response",
-    { content: [{ type: "tool_use", id: "c1", name: "browser_click", input: { ref: "e1" } }] },
-    56,
-  );
+  const cutRun = await seedRun(cutId, 60);
+  await seedLog(cutId, cutRun, "response", { content: [{ type: "tool_use", id: "c1", name: "browser_click", input: { ref: "e1" } }] }, 56);
+  const staleRun = await seedRun(staleId, 3_600);
+  await seedLog(staleId, staleRun, "response", { content: [{ type: "tool_use", id: "s1", name: "browser_navigate", input: {} }] }, 3_590);
+  const opener = randomUUID();
+  await handle.db.insert(messages).values({ id: opener, fromAgentId: null, toAgentId: waitingId, content: "hello?" });
+  await seedRun(waitingId, 30, opener);
+  const doneRun = await seedRun(doneId, 20);
+  await handle.db.update(runs).set({ endedAt: new Date() }).where(eq(runs.id, doneRun));
+  await seedRun(retiredId, 10);
 
-  await seedMessage(parentId, staleId, "read it", 3_600);
-  await seedLog(
-    staleId,
-    "response",
-    { content: [{ type: "tool_use", id: "s1", name: "browser_navigate", input: { url: "https://example.com" } }] },
-    3_590,
-  );
-
-  await seedMessage(null, waitingId, "hello?", 30);
-
-  await seedMessage(null, doneId, "hi", 20);
-  await seedLog(doneId, "response", { content: [] }, 19);
-  await seedLog(doneId, "tool_result", { name: "yield", is_error: false, content: '{"yielded":true}' }, 18);
-
-  await seedMessage(null, retiredId, "too late", 10);
-
-  const woken: string[] = [];
+  const woken: [string, string | null][] = [];
   const deps = {
     db: handle.db,
     transcript: new TranscriptStore(),
     events: new EventBus(silentLog),
-    answerByMinutes: 5,
-    enqueue: (agentId: string) => {
-      woken.push(agentId);
+    enqueue: (agentId: string, openedBy: string | null) => {
+      woken.push([agentId, openedBy]);
       return randomUUID();
     },
     preempt: () => {},
+    runOf: () => null,
     log: silentLog,
     recoveryWindowMinutes: 10,
   };
-  await recoverInterruptedWakes(deps);
+  await recoverInterruptedRuns(deps);
 
-  const reports = await handle.db.select().from(messages).where(eq(messages.fromAgentId, cutId));
-  assert.equal(reports.length, 1);
-  assert.equal(reports[0]?.toAgentId, parentId);
-  assert.equal(reports[0]?.kind, "notice");
-  assert.match(reports[0]!.content, /^Hath restarted while recovery-cut was working/);
-  assert.match(reports[0]!.content, /started browser_click .* may or may not have run/);
-  const recoveryWakes = await handle.db
-    .select()
-    .from(wakes)
-    .where(and(eq(wakes.agentId, cutId), eq(wakes.reasonKind, "recovery")));
-  assert.equal(recoveryWakes.length, 1);
-  assert.match(recoveryWakes[0]!.error ?? "", /started browser_click .* may or may not have run/);
-  assert.ok(recoveryWakes[0]!.endedAt !== null);
-  assert.doesNotMatch(reports[0]!.content, /wake me/);
-  assert.deepEqual(woken, [waitingId]);
-  const staleReports = await handle.db.select().from(messages).where(eq(messages.fromAgentId, staleId));
-  assert.equal(staleReports.length, 0);
+  const open = await handle.db.select().from(runs).where(isNull(runs.endedAt));
+  assert.equal(open.length, 0);
+  const closed = await handle.db.select().from(runs).where(eq(runs.id, cutRun));
+  assert.equal(closed[0]?.error, "interrupted by a hath restart");
+  const notices = await handle.db.select().from(messages).where(eq(messages.toAgentId, cutId));
+  assert.equal(notices.length, 1);
+  assert.deepEqual([notices[0]?.kind, notices[0]?.fromAgentId], ["notice", cutId], "the notice is the agent's own, from hath");
+  assert.match(notices[0]!.content, /^Hath restarted during your run/);
+  assert.match(notices[0]!.content, /started browser_click .* may or may not have run/);
+  assert.deepEqual(woken.filter(([id]) => id !== cutId), [[waitingId, opener]], "only the run that had not stepped is queued again");
+  assert.equal((await handle.db.select().from(messages).where(eq(messages.toAgentId, staleId))).length, 0);
 
-  woken.length = 0;
-  await recoverInterruptedWakes(deps);
-  const again = await handle.db.select().from(messages).where(eq(messages.fromAgentId, cutId));
-  assert.equal(again.length, 1);
-  assert.deepEqual(woken, [waitingId]);
+  await recoverInterruptedRuns(deps);
+  assert.equal((await handle.db.select().from(messages).where(eq(messages.toAgentId, cutId))).length, 1, "a second boot finds nothing open");
 });

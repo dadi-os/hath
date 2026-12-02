@@ -118,10 +118,8 @@ const base: ReminderRow = {
   note: "Read the pending charges.",
   recurrence: rec({ times: ["07:30"], days: ["mon", "fri"] }),
   runs: 3,
-  jobId: null,
   nextRunAt: new Date("2026-12-04T12:30:00Z"),
   lastRunAt: new Date("2026-11-30T12:30:00Z"),
-  lastJobId: "00000000-0000-4000-8000-0000000000aa",
   active: true,
   createdAt: new Date("2026-11-01T00:00:00Z"),
 };

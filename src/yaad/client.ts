@@ -75,7 +75,7 @@ export type RecallRequest = {
 
 export type IngestRequest = {
   text: string;
-  /** Ankur's own words in the job, verbatim: lets Yaad store a task that closed before the text when his words state the day. */
+  /** Ankur's own words in the run, verbatim: lets Yaad store a task that closed before the text when his words state the day. */
   source_text?: string;
   occurred_at: string;
   participant_ids?: string[];

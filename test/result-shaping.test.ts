@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../src/runtime/tools.js";
 import { stepActions } from "../src/runtime/record.js";
-import { CLEARED_PREFIX, receipt } from "../src/runtime/wake.js";
+import { receipt } from "../src/runtime/window.js";
 import { shapeMatches } from "../src/tools/files/files.js";
 
 const matches = [
@@ -22,14 +22,14 @@ const body = "1\t# Title\n2\tbody ".repeat(100);
 
 test("a receipt names the call, its size, how it began and the file holding the whole result", () => {
   const call = { name: "web_fetch", input: { urls: ["https://x.example/"] } };
-  const note = receipt(CLEARED_PREFIX, "toolu_1", call, body, "/files");
-  assert.match(note, /^\[cleared\] web_fetch \{"urls":\["https:\/\/x\.example\/"\]\} · 1700 chars, out of view\. Saved at \/files\/results\/toolu_1\.txt: read_file it/);
+  const note = receipt("toolu_1", call, body, "/files");
+  assert.match(note, /^\[too large\] web_fetch \{"urls":\["https:\/\/x\.example\/"\]\} · 1700 chars, too large to replay\. Saved at \/files\/results\/toolu_1\.txt: read_file it/);
   assert.match(note, /Began: 1 # Title 2 body/);
-  assert.equal(note, receipt(CLEARED_PREFIX, "toolu_1", call, body, "/files"), "the same bytes every time");
+  assert.equal(note, receipt("toolu_1", call, body, "/files"), "the same bytes every time");
 });
 
 test("a receipt for a read_file result says to run it again, since no file holds it", () => {
-  const note = receipt(CLEARED_PREFIX, "toolu_2", { name: "read_file", input: { path: "/x.md" } }, body, "/files");
+  const note = receipt("toolu_2", { name: "read_file", input: { path: "/x.md" } }, body, "/files");
   assert.match(note, /Run it again to see it\./);
   assert.doesNotMatch(note, /Saved at/);
 });

@@ -29,8 +29,8 @@ export function deliverDeps(ctx: ToolContext): DeliverDeps {
     events: ctx.events,
     enqueue: ctx.enqueue,
     preempt: ctx.preempt,
-    answerByMinutes: ctx.answerByMinutes,
-    ...(ctx.wakeActivity !== undefined ? { wakeActivity: ctx.wakeActivity } : {}),
+    runOf: ctx.runOf,
+    ...(ctx.runActivity !== undefined ? { runActivity: ctx.runActivity } : {}),
   };
 }
 
@@ -50,7 +50,7 @@ export async function runInBackground(
     (async () => {
       const result = await run();
       const content = await resultMessage(ctx, call, result);
-      await rewake(deliverDeps(ctx), agentId, { content, notice: "tool", wokenBy: `async tool result (${call.name} ${call.id})`, jobId: ctx.jobId });
+      await rewake(deliverDeps(ctx), agentId, { content, notice: "tool" });
       await ctx.db.delete(pendingAsync).where(eq(pendingAsync.id, call.id));
     })(),
   );
@@ -94,7 +94,6 @@ export async function reportLostAsync(deps: DeliverDeps): Promise<number> {
     await rewake(deps, call.agentId, {
       content: `Result of ${call.toolName} (${call.id}) lost: hath restarted while it was running, so it may or may not have taken effect. Check what it was for, and run it again if it still matters.`,
       notice: "tool",
-      wokenBy: `async tool result lost in a restart (${call.toolName} ${call.id})`,
     });
     await deps.db.delete(pendingAsync).where(eq(pendingAsync.id, call.id));
   }

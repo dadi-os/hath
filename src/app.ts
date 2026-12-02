@@ -10,7 +10,7 @@ import { registerRequestLogging } from "./logging.js";
 import { createRuntime, type Runtime } from "./runtime/engine.js";
 import { hydrateTranscript } from "./db/messages.js";
 import { reportLostAsync } from "./runtime/async.js";
-import { recoverInterruptedWakes } from "./runtime/recovery.js";
+import { recoverInterruptedRuns } from "./runtime/recovery.js";
 import { registerV1 } from "./routers/index.js";
 
 declare module "fastify" {
@@ -67,7 +67,7 @@ export async function buildApp(
     });
   if (!deps.runtime) {
     await hydrateTranscript(deps.db, runtime.transcript);
-    await recoverInterruptedWakes({
+    await recoverInterruptedRuns({
       ...runtime.deliver,
       log: app.log,
       recoveryWindowMinutes: config.runtime.recovery_window_minutes,

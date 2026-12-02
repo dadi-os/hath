@@ -3,7 +3,7 @@
  * tasks pending arms a wait; when it times out with nothing new, the agent's check-in finds
  * nothing and its next wait would otherwise arm again forever. The schedule backs each re-arm off
  * and, once every entry has been used, stops arming: the next thing to wake the agent is then
- * news, a reminder or the answer-by time, not another empty check-in.
+ * news or a reminder, not another empty check-in.
  */
 
 /**

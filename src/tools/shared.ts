@@ -4,8 +4,8 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agents } from "../db/schema.js";
 import { HathError } from "../errors.js";
-import type { DwarImageBlock, DwarTextBlock, WakeOrigin } from "../types/domain.js";
-import type { WakeActivity } from "../runtime/wake-activity.js";
+import type { DwarImageBlock, DwarTextBlock } from "../types/domain.js";
+import type { RunActivity } from "../runtime/run-activity.js";
 import type { EventBus } from "../runtime/events.js";
 import type { RunLocks } from "../runtime/locks.js";
 import type { TranscriptStore } from "../runtime/transcript.js";
@@ -19,21 +19,16 @@ import type { FileStore } from "../runtime/files.js";
 import type { ToolDebounce } from "../runtime/tool-debounce.js";
 
 export type ToolExecResult = {
-  /** The result as text: what the log, the wake views and events store. Never holds image bytes. */
+  /** The result as text: what the log, the run views and events store. Never holds image bytes. */
   content: string;
   /**
    * What the model reads when it differs from `content`: text and images (a tool the model
-   * looks at). It goes to Dwar and stays in the wake's memory only; `content` is what is stored.
+   * looks at). It goes to Dwar and stays in the agent's window only; `content` is what is stored.
    */
   modelContent?: Array<DwarTextBlock | DwarImageBlock>;
   isError: boolean;
   /** Extra fields merged into the durable tool_result log row. */
   audit: Record<string, unknown>;
-  /**
-   * Set on a successful read of state that a newer read makes stale (a tab's tree, a page's
-   * text, a terminal's screen): the wake shows only the newest result under each key.
-   */
-  state?: string;
 };
 
 /** Who is invoking a tool: an agents-row kebab id, or the router. */
@@ -61,20 +56,16 @@ export type ToolContext = {
   /** Keeps `work` running, and counted by waitUntilIdle, after the tool call that started it has returned. A failure is logged. */
   background: (work: Promise<void>) => void;
   toolDebounce: ToolDebounce;
-  enqueue: (agentId: string, reason?: string, origin?: WakeOrigin) => string;
-  /** Cancels the model call the agent's running loop has out, when its wake is on the job (see runtime/engine.ts). */
-  preempt: (agentId: string, jobId: string) => void;
-  /** Told of each message that opens or joins a wake (see runtime/wake-activity.ts). */
-  wakeActivity?: WakeActivity;
-  /** The id of the caller's current wake, or null for the router. */
-  wakeId: string | null;
-  /** The job the caller's wake is on (see runtime/job-of.ts), or null when the wake is no job's. */
-  jobId: string | null;
-  /** `runtime.answer_by_minutes`. */
-  answerByMinutes: number;
-  /** `runtime.prompt_ceiling_tokens` and `runtime.activity_ceiling_share`: the room an activity list may take. */
-  promptCeilingTokens: number;
-  activityCeilingShare: number;
+  /** Queue a run for the agent; returns the id of the run it opens or joins (see runtime/engine.ts). */
+  enqueue: (agentId: string, openedBy: string | null) => string;
+  /** Cancels the model call the agent's running loop has out (see runtime/engine.ts). */
+  preempt: (agentId: string) => void;
+  /** Told of each message that opens or joins a run (see runtime/run-activity.ts). */
+  runActivity?: RunActivity;
+  /** The id of the agent's run in progress, or null (see runtime/engine.ts). */
+  runOf: (agentId: string) => string | null;
+  /** The id of the caller's run in progress, or null for the router. */
+  runId: string | null;
 };
 
 /**

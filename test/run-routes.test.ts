@@ -4,16 +4,15 @@ import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../src/app.js";
 import { writeAgentLog } from "../src/db/logs.js";
-import { insertMessage, insertUtterance, stampMessageWake } from "../src/db/messages.js";
+import { insertMessage, insertUtterance, stampMessageRun } from "../src/db/messages.js";
 import { migrate } from "../src/db/migrate.js";
-import { agentLogs, watches } from "../src/db/schema.js";
-import { insertWake } from "../src/db/wakes.js";
+import { agentLogs, runs, watches } from "../src/db/schema.js";
 import { HathError } from "../src/errors.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
-import { WAKE_RESULT_MAX_CHARS } from "../src/serialize.js";
+import { RUN_RESULT_MAX_CHARS } from "../src/serialize.js";
 import type { NasClient } from "../src/nas/client.js";
-import type { HelperLogEntry, WakeEntry, WakeRecord } from "../src/types/domain.js";
+import type { HelperLogEntry, RunEntry, RunRecord } from "../src/types/domain.js";
 import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, silentLog, testConfig } from "./helpers.js";
 
 const config = testConfig();
@@ -37,6 +36,11 @@ async function appWith(nas: NasClient = mockNas()) {
   return { app, runtime };
 }
 
+/** seedRun writes a run row as the engine would, with the times a test gives. */
+async function seedRun(row: { id: string; agentId: string; startedAt?: Date; endedAt?: Date; error?: string }): Promise<void> {
+  await handle.db.insert(runs).values(row);
+}
+
 const usage = (input: number, output: number) => ({
   input_tokens: input,
   output_tokens: output,
@@ -44,83 +48,82 @@ const usage = (input: number, output: number) => ({
   cache_read_input_tokens: 100,
 });
 
-test("GET /agents/:id/wakes pages newest first by keyset and derives outcome, usage and counts", async () => {
+test("GET /agents/:id/runs pages newest first by keyset and derives outcome, usage and counts", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "wake-lister", systemPrompt: "lists" });
   await insertAgent(handle.db, { id: "wake-sender", systemPrompt: "sends" });
   const opener = await insertMessage(handle.db, { fromAgentId: "wake-sender", toAgentId: agentId, content: "do the thing" });
   const [oldest, middle, newest] = [randomUUID(), randomUUID(), randomUUID()];
-  await insertWake(handle.db, {
+  await seedRun({
     id: oldest,
     agentId,
-    origin: { kind: "message", ref: "wake-sender", openedByMessageId: opener.id! },
+    
     startedAt: minutesAgo(30),
     endedAt: minutesAgo(25),
   });
-  await insertWake(handle.db, { id: middle, agentId, origin: { kind: "schedule", ref: randomUUID(), openedByMessageId: null }, startedAt: minutesAgo(20), endedAt: minutesAgo(15), error: "run stopped" });
-  await insertWake(handle.db, { id: newest, agentId, origin: { kind: "manual", ref: null, openedByMessageId: null }, startedAt: minutesAgo(5) });
-  await stampMessageWake(handle.db, opener.id!, oldest);
+  await seedRun({ id: middle, agentId, startedAt: minutesAgo(20), endedAt: minutesAgo(15), error: "run stopped" });
+  await seedRun({ id: newest, agentId, startedAt: minutesAgo(5) });
+  await stampMessageRun(handle.db, opener.id!, oldest);
   for (const out of [10, 20]) {
-    await writeAgentLog(handle.db, { agentId, event: "response", payload: { content: [], usage: usage(1, out) }, wakeId: oldest });
+    await writeAgentLog(handle.db, { agentId, event: "response", payload: { content: [], usage: usage(1, out) }, runId: oldest });
   }
-  await writeAgentLog(handle.db, { agentId, event: "tool_result", payload: { tool_use_id: "t", name: "read_file", content: "x", is_error: false }, wakeId: oldest });
-  await writeAgentLog(handle.db, { agentId, event: "response", payload: { content: [], usage: usage(1, 1) }, wakeId: middle });
+  await writeAgentLog(handle.db, { agentId, event: "tool_result", payload: { tool_use_id: "t", name: "read_file", content: "x", is_error: false }, runId: oldest });
+  await writeAgentLog(handle.db, { agentId, event: "response", payload: { content: [], usage: usage(1, 1) }, runId: middle });
 
   const { app } = await appWith();
   try {
-    const first = await app.inject({ method: "GET", url: `/agents/${agentId}/wakes?limit=2` });
+    const first = await app.inject({ method: "GET", url: `/agents/${agentId}/runs?limit=2` });
     assert.equal(first.statusCode, 200, first.body);
-    const page = first.json() as { wakes: WakeRecord[]; next_before: { started_at: string; id: string } | null };
-    assert.deepEqual(page.wakes.map((wake) => [wake.id, wake.outcome]), [[newest, "running"], [middle, "failed"]]);
-    assert.deepEqual(page.next_before, { started_at: page.wakes[1]!.started_at, id: middle });
-    assert.equal(page.wakes[1]!.error, "run stopped");
-    assert.equal(page.wakes[1]!.activity_trimmed, false);
+    const page = first.json() as { runs: RunRecord[]; next_before: { started_at: string; id: string } | null };
+    assert.deepEqual(page.runs.map((wake) => [wake.id, wake.outcome]), [[newest, "running"], [middle, "failed"]]);
+    assert.deepEqual(page.next_before, { started_at: page.runs[1]!.started_at, id: middle });
+    assert.equal(page.runs[1]!.error, "run stopped");
+    assert.equal(page.runs[1]!.activity_trimmed, false);
 
     const second = await app.inject({
       method: "GET",
-      url: `/agents/${agentId}/wakes?limit=2&before_started_at=${encodeURIComponent(page.next_before!.started_at)}&before_id=${page.next_before!.id}`,
+      url: `/agents/${agentId}/runs?limit=2&before_started_at=${encodeURIComponent(page.next_before!.started_at)}&before_id=${page.next_before!.id}`,
     });
-    const rest = second.json() as { wakes: WakeRecord[]; next_before: unknown };
+    const rest = second.json() as { runs: RunRecord[]; next_before: unknown };
     assert.equal(second.statusCode, 200, second.body);
     assert.equal(rest.next_before, null);
-    const [wake] = rest.wakes;
+    const [wake] = rest.runs;
     assert.equal(wake!.id, oldest);
     assert.equal(wake!.outcome, "yielded");
-    assert.deepEqual(wake!.reason, { kind: "message", ref: "wake-sender" });
     assert.deepEqual(wake!.usage, { calls: 2, input_tokens: 2, output_tokens: 30, cache_write: 20, cache_read: 200 });
     assert.deepEqual(wake!.counts, { tool_calls: 1, messages_sent: 0, messages_received: 1 });
-    assert.equal(wake!.opened_by?.seq, opener.seq);
+    assert.equal("opened_by" in wake!, false, "clients do not read what opened a run");
     assert.equal(wake!.activity_trimmed, false);
   } finally {
     await app.close();
   }
 });
 
-test("a wake that ended while the agent watched something is waiting", async () => {
+test("a run that ended while the agent watched something is waiting", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "wake-watcher", systemPrompt: "waits" });
   const wakeId = randomUUID();
-  await insertWake(handle.db, { id: wakeId, agentId, origin: { kind: "manual", ref: null, openedByMessageId: null }, startedAt: minutesAgo(10), endedAt: minutesAgo(5) });
+  await seedRun({ id: wakeId, agentId, startedAt: minutesAgo(10), endedAt: minutesAgo(5) });
   await handle.db.insert(watches).values({ agentId, targets: ["task/browser/1"], since: minutesAgo(7), dueAt: minutesAgo(-30) });
   const { app } = await appWith();
   try {
-    const res = await app.inject({ method: "GET", url: `/agents/${agentId}/wakes` });
-    assert.equal((res.json() as { wakes: WakeRecord[] }).wakes[0]!.outcome, "waiting");
+    const res = await app.inject({ method: "GET", url: `/agents/${agentId}/runs` });
+    assert.equal((res.json() as { runs: RunRecord[] }).runs[0]!.outcome, "waiting");
   } finally {
     await app.close();
   }
 });
 
-test("a wake with no activity rows, older than every row the agent still has, reports activity_trimmed", async () => {
+test("a run with no activity rows, older than every row the agent still has, reports activity_trimmed", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "wake-trimmed", systemPrompt: "trimmed" });
   const wakeId = randomUUID();
-  await insertWake(handle.db, { id: wakeId, agentId, origin: { kind: "manual", ref: null, openedByMessageId: null }, startedAt: minutesAgo(60), endedAt: minutesAgo(55) });
-  await writeAgentLog(handle.db, { agentId, event: "response", payload: { content: [], usage: usage(1, 1) }, wakeId: randomUUID() });
+  await seedRun({ id: wakeId, agentId, startedAt: minutesAgo(60), endedAt: minutesAgo(55) });
+  await writeAgentLog(handle.db, { agentId, event: "response", payload: { content: [], usage: usage(1, 1) }, runId: randomUUID() });
   const { app } = await appWith();
   try {
-    const res = await app.inject({ method: "GET", url: `/agents/${agentId}/wakes` });
-    const [wake] = (res.json() as { wakes: WakeRecord[] }).wakes;
+    const res = await app.inject({ method: "GET", url: `/agents/${agentId}/runs` });
+    const [wake] = (res.json() as { runs: RunRecord[] }).runs;
     assert.equal(wake!.activity_trimmed, true);
     assert.equal(wake!.usage.calls, 0);
   } finally {
@@ -128,7 +131,7 @@ test("a wake with no activity rows, older than every row the agent still has, re
   }
 });
 
-test("wake list requests are validated with stable error codes", async () => {
+test("run list requests are validated with stable error codes", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "wake-validator", systemPrompt: "validates" });
   const { app } = await appWith();
@@ -138,27 +141,27 @@ test("wake list requests are validated with stable error codes", async () => {
       assert.equal(res.statusCode, status, `${url}: ${res.body}`);
       return (res.json() as { error: { type: string } }).error.type;
     };
-    assert.equal(await type(`/agents/${agentId}/wakes?limit=101`, 422), "invalid_request");
-    assert.equal(await type(`/agents/${agentId}/wakes?before_id=${randomUUID()}`, 422), "invalid_request");
-    assert.equal(await type(`/agents/${agentId}/wakes?before_started_at=2026-11-08T10:00:00Z`, 422), "invalid_request");
+    assert.equal(await type(`/agents/${agentId}/runs?limit=101`, 422), "invalid_request");
+    assert.equal(await type(`/agents/${agentId}/runs?before_id=${randomUUID()}`, 422), "invalid_request");
+    assert.equal(await type(`/agents/${agentId}/runs?before_started_at=2026-11-08T10:00:00Z`, 422), "invalid_request");
     assert.equal(await type(`/agents/${agentId}/logs?wakes=3`, 422), "invalid_request");
-    assert.equal(await type(`/agents/no-such-agent/wakes`, 404), "not_found");
-    assert.equal(await type(`/agents/${agentId}/wakes/${randomUUID()}`, 404), "wake_not_found");
-    assert.equal(await type(`/agents/${agentId}/wakes/not-a-uuid`, 422), "invalid_request");
+    assert.equal(await type(`/agents/no-such-agent/runs`, 404), "not_found");
+    assert.equal(await type(`/agents/${agentId}/runs/${randomUUID()}`, 404), "run_not_found");
+    assert.equal(await type(`/agents/${agentId}/runs/not-a-uuid`, 422), "invalid_request");
   } finally {
     await app.close();
   }
 });
 
-test("GET /agents/:id/wakes/:wake_id merges messages and turns in order, pairing calls with results and cutting large ones", async () => {
+test("GET /agents/:id/runs/:run_id merges messages and turns in order, pairing calls with results and cutting large ones", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "wake-detail", systemPrompt: "detail" });
   await insertAgent(handle.db, { id: "wake-peer", systemPrompt: "peer" });
   const wakeId = randomUUID();
-  await insertWake(handle.db, { id: wakeId, agentId, origin: { kind: "message", ref: "wake-peer", openedByMessageId: null }, startedAt: minutesAgo(1) });
+  await seedRun({ id: wakeId, agentId, startedAt: minutesAgo(1) });
   await tick();
   const received = await insertMessage(handle.db, { fromAgentId: "wake-peer", toAgentId: agentId, content: "please look" });
-  await stampMessageWake(handle.db, received.id!, wakeId);
+  await stampMessageRun(handle.db, received.id!, wakeId);
   await tick();
   await writeAgentLog(handle.db, {
     agentId,
@@ -171,14 +174,14 @@ test("GET /agents/:id/wakes/:wake_id merges messages and turns in order, pairing
       ],
       usage: usage(3, 4),
     },
-    wakeId,
+    runId: wakeId,
   });
   await tick();
   await writeAgentLog(handle.db, {
     agentId,
     event: "tool_result",
-    payload: { tool_use_id: "big", name: "read_file", content: "y".repeat(WAKE_RESULT_MAX_CHARS + 5), is_error: false },
-    wakeId,
+    payload: { tool_use_id: "big", name: "read_file", content: "y".repeat(RUN_RESULT_MAX_CHARS + 5), is_error: false },
+    runId: wakeId,
   });
   await tick();
   const sent = await insertMessage(handle.db, { fromAgentId: agentId, toAgentId: "wake-peer", content: "found it" });
@@ -187,12 +190,12 @@ test("GET /agents/:id/wakes/:wake_id merges messages and turns in order, pairing
 
   const { app } = await appWith();
   try {
-    const res = await app.inject({ method: "GET", url: `/agents/${agentId}/wakes/${wakeId}` });
+    const res = await app.inject({ method: "GET", url: `/agents/${agentId}/runs/${wakeId}` });
     assert.equal(res.statusCode, 200, res.body);
-    const body = res.json() as { wake: WakeRecord; entries: WakeEntry[] };
-    assert.equal(body.wake.id, wakeId);
-    assert.equal(body.wake.outcome, "running");
-    assert.deepEqual(body.wake.counts, { tool_calls: 1, messages_sent: 0, messages_received: 1 });
+    const body = res.json() as { run: RunRecord; entries: RunEntry[] };
+    assert.equal(body.run.id, wakeId);
+    assert.equal(body.run.outcome, "running");
+    assert.deepEqual(body.run.counts, { tool_calls: 1, messages_sent: 0, messages_received: 1 });
     assert.deepEqual(body.entries.map((entry) => entry.ord), [0, 1, 2]);
     const [first, turn, last] = body.entries;
     assert.deepEqual([first!.type, first!.type === "message" && first!.direction, first!.type === "message" && first!.message.seq], ["message", "received", received.seq]);
@@ -203,8 +206,8 @@ test("GET /agents/:id/wakes/:wake_id merges messages and turns in order, pairing
     assert.equal(turn.text, null);
     const [big, pending] = turn.calls;
     assert.equal(big!.result?.truncated, true);
-    assert.equal(big!.result?.chars, WAKE_RESULT_MAX_CHARS + 5);
-    assert.equal(big!.result?.content.length, WAKE_RESULT_MAX_CHARS);
+    assert.equal(big!.result?.chars, RUN_RESULT_MAX_CHARS + 5);
+    assert.equal(big!.result?.content.length, RUN_RESULT_MAX_CHARS);
     assert.deepEqual([pending!.log_id, pending!.result], [null, null]);
     assert.equal(last!.type === "message" && last!.direction, "sent");
     assert.equal(last!.type === "message" && last!.message.seq, sent.seq);
@@ -217,17 +220,17 @@ test("GET /agents/:id/wakes/:wake_id merges messages and turns in order, pairing
   }
 });
 
-test("a wake of another agent is a 404 wake_not_found", async () => {
+test("a run of another agent is a 404 run_not_found", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const owner = await insertAgent(handle.db, { id: "wake-owner", systemPrompt: "owns" });
   const other = await insertAgent(handle.db, { id: "wake-other", systemPrompt: "other" });
   const wakeId = randomUUID();
-  await insertWake(handle.db, { id: wakeId, agentId: owner, origin: { kind: "manual", ref: null, openedByMessageId: null } });
+  await seedRun({ id: wakeId, agentId: owner, });
   const { app } = await appWith();
   try {
-    const res = await app.inject({ method: "GET", url: `/agents/${other}/wakes/${wakeId}` });
+    const res = await app.inject({ method: "GET", url: `/agents/${other}/runs/${wakeId}` });
     assert.equal(res.statusCode, 404);
-    assert.equal((res.json() as { error: { type: string } }).error.type, "wake_not_found");
+    assert.equal((res.json() as { error: { type: string } }).error.type, "run_not_found");
   } finally {
     await app.close();
   }

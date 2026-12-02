@@ -21,26 +21,17 @@ const tomlPath = join(serviceRoot, "config.toml");
 const fileSchema = z.object({
   runtime: z.object({
     router_queue_timeout_ms: z.number().int().positive(),
-    thread_window_step_chars: z.number().int().positive(),
-    thread_window_share: z.number().positive().max(1),
     tool_debounce_base_ms: z.number().int().positive(),
     tool_debounce_max_ms: z.number().int().positive(),
-    wake_tool_results_max_chars: z.number().int().positive(),
-    wake_tool_results_kept_chars: z.number().int().positive(),
-    wake_supersede_window_turns: z.number().int().positive(),
     recovery_window_minutes: z.number().int().positive(),
-    prompt_ceiling_tokens: z.number().int().positive(),
-    prompt_trim_tokens: z.number().int().positive(),
-    answer_by_minutes: z.number().int().positive(),
+    prompt_limit_tokens: z.number().int().positive(),
+    prompt_margin_tokens: z.number().int().min(0),
+    prompt_trim_tokens: z.number().int().min(0),
     wait_backoff_minutes: z.array(z.number().int().positive()).nonempty(),
-    activity_hours: z.number().int().positive(),
-    activity_ceiling_share: z.number().positive().max(1),
-  }).refine((runtime) => runtime.wake_tool_results_kept_chars < runtime.wake_tool_results_max_chars, {
-    message: "wake_tool_results_kept_chars must be below wake_tool_results_max_chars",
   }).refine((runtime) => runtime.wait_backoff_minutes.every((minutes, i, all) => i === 0 || minutes >= all[i - 1]!), {
     message: "wait_backoff_minutes must not decrease",
-  }).refine((runtime) => runtime.prompt_trim_tokens < runtime.prompt_ceiling_tokens, {
-    message: "prompt_trim_tokens must be below prompt_ceiling_tokens",
+  }).refine((runtime) => runtime.prompt_margin_tokens + runtime.prompt_trim_tokens < runtime.prompt_limit_tokens / 2, {
+    message: "prompt_margin_tokens and prompt_trim_tokens must together stay under half of prompt_limit_tokens",
   }),
   dwar: z.object({
     timeout_ms: z.number().int().positive(),

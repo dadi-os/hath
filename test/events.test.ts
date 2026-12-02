@@ -12,7 +12,7 @@ import { createRuntime } from "../src/runtime/engine.js";
 import { EventBus, type RuntimeEvent } from "../src/runtime/events.js";
 import { executeTool } from "../src/runtime/tools.js";
 import { TranscriptStore } from "../src/runtime/transcript.js";
-import { SEND_MESSAGE, type WakeOrigin } from "../src/types/domain.js";
+import { SEND_MESSAGE } from "../src/types/domain.js";
 import {
   
   insertAgent,
@@ -85,6 +85,7 @@ test("a throwing listener is logged and does not block others or the emitter", (
     bus.emit({
       type: "run_started",
       agent_id: randomUUID(),
+      run_id: randomUUID(),
       at: new Date().toISOString(),
     });
   });
@@ -202,7 +203,7 @@ test("send emits message with agent_id set to the recipient", async () => {
   await runtime.waitUntilIdle();
 });
 
-test("deliverAgentMessage with a schedule id opens a schedule wake and stamps the message", async () => {
+test("deliverAgentMessage of a reminder firing opens a run and stamps the message with it", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const fromId = await insertAgent(handle.db, {
     name: "from",
@@ -220,40 +221,41 @@ test("deliverAgentMessage with a schedule id opens a schedule wake and stamps th
       seen.push(event);
     }
   });
-  const enqueued: Array<{ agentId: string; origin: WakeOrigin | undefined }> = [];
-  const wakeId = randomUUID();
+  const enqueued: Array<{ agentId: string; openedBy: string | null }> = [];
+  const runId = randomUUID();
 
-  const beforeLen = transcript.transcriptFor(toId).length;
+  const beforeLen = transcript.inboundAfter(toId, 0).length;
   const row = await deliverAgentMessage(
     {
       db: handle.db,
       transcript,
       events,
-      answerByMinutes: 5,
-      enqueue: (agentId, _reason, origin) => {
-        enqueued.push({ agentId, origin });
-        return wakeId;
+      enqueue: (agentId, openedBy) => {
+        enqueued.push({ agentId, openedBy });
+        return runId;
       },
       preempt: () => {},
+      runOf: () => null,
     },
     {
-      fromAgentId: fromId,
+      fromAgentId: toId,
       toAgentId: toId,
       content: "scheduled ping",
-      scheduleId: "x",
+      reminder: { title: "Ping" },
     },
   );
 
-  assert.equal(transcript.transcriptFor(toId).length, beforeLen + 1);
+  assert.equal(transcript.inboundAfter(toId, 0).length, beforeLen + 1);
   assert.equal(seen.length, 1);
-  assert.deepEqual(enqueued.map((entry) => [entry.agentId, entry.origin?.kind, entry.origin?.ref, entry.origin?.openedByMessageId, entry.origin?.jobIsNew]), [[toId, "schedule", "x", row.id, true]]);
+  assert.deepEqual(enqueued, [{ agentId: toId, openedBy: row.id }]);
   const [stored] = await handle.db.select().from(messages).where(eq(messages.id, row.id!));
-  assert.equal(stored?.wakeId, wakeId);
+  assert.deepEqual([stored?.runId, stored?.kind, stored?.reminderTitle], [runId, "reminder", "Ping"]);
+  assert.deepEqual([(seen[0] as { kind?: string }).kind], ["reminder"]);
   const logs = await handle.db.select().from(agentLogs);
   assert.equal(logs.length, 0);
 });
 
-test("run_finished is emitted even when the run throws", async () => {
+test("run_ended is emitted as failed when the run throws", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const workerId = await insertAgent(handle.db, {
     name: "thread",
@@ -274,28 +276,34 @@ test("run_finished is emitted even when the run throws", async () => {
   });
   const finished: RuntimeEvent[] = [];
   runtime.events.subscribe((event) => {
-    if (event.type === "run_finished") {
+    if (event.type === "run_ended") {
       finished.push(event);
     }
   });
-  runtime.enqueue(workerId);
+  runtime.enqueue(workerId, null);
   await runtime.waitUntilIdle();
   assert.equal(finished.length, 1);
-  assert.equal(finished[0]?.type, "run_finished");
-  if (finished[0]?.type === "run_finished") {
-    assert.equal(finished[0].agent_id, workerId);
+  if (finished[0]?.type === "run_ended") {
+    assert.deepEqual([finished[0].agent_id, finished[0].outcome], [workerId, "failed"]);
   }
 });
 
-test("GET /agents includes running and it flips true while the agent's run holds the lock", async () => {
+test("GET /agents includes running and it flips true while the agent has a run in progress", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const workerId = await insertAgent(handle.db, {
     name: "thread",
     systemPrompt: "do the job",
   });
+  let release: () => void = () => undefined;
   const runtime = createRuntime({
     db: handle.db,
-    dwar: mockDwar({}),
+    dwar: mockDwar({
+      agent: () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+        }),
+    }),
     yaad: mockYaad(),
     ghar: mockGhar(), nas: mockNas(),
     config,
@@ -317,18 +325,22 @@ test("GET /agents includes running and it flips true while the agent's run holds
   };
   const idleAgent = idleBody.agents.find((agent) => agent.id === workerId);
   assert.ok(idleAgent);
-  assert.deepEqual(idleAgent.running, { working: false, waiting_on: null, job: null });
+  assert.deepEqual(idleAgent.running, { working: false, waiting_on: null });
 
-  const release = await runtime.locks.acquire(workerId, 1000);
+  runtime.enqueue(workerId, null);
   const held = await app.inject({ method: "GET", url: "/agents" });
   assert.equal(held.statusCode, 200);
   const heldBody = held.json() as {
-    agents: Array<{ id: string; running: { working: boolean; waiting_on: unknown; job: unknown } }>;
+    agents: Array<{ id: string; running: { working: boolean; waiting_on: unknown } }>;
   };
   const heldAgent = heldBody.agents.find((agent) => agent.id === workerId);
   assert.ok(heldAgent);
-  assert.deepEqual(heldAgent.running, { working: true, waiting_on: null, job: null });
+  assert.deepEqual(heldAgent.running, { working: true, waiting_on: null });
+  for (let i = 0; i < 100; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   release();
+  await runtime.waitUntilIdle();
 
   await app.close();
 });
@@ -394,9 +406,16 @@ test("GET /agents lists multiple top-level workers without conflict", async () =
     name: "second",
     systemPrompt: "second job",
   });
+  let release: () => void = () => undefined;
   const runtime = createRuntime({
     db: handle.db,
-    dwar: mockDwar({}),
+    dwar: mockDwar({
+      agent: () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+        }),
+    }),
     yaad: mockYaad(),
     ghar: mockGhar(), nas: mockNas(),
     config,
@@ -432,9 +451,16 @@ test("GET /agents/:id carries no tool list, since no tool is granted per agent",
     name: "thread",
     systemPrompt: "do the job",
   });
+  let release: () => void = () => undefined;
   const runtime = createRuntime({
     db: handle.db,
-    dwar: mockDwar({}),
+    dwar: mockDwar({
+      agent: () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+        }),
+    }),
     yaad: mockYaad(),
     ghar: mockGhar(), nas: mockNas(),
     config,
@@ -482,9 +508,16 @@ test("GET /logs returns across agents; event filters; limit above cap is 422", a
     payload: { note: "other-result" },
   });
 
+  let release: () => void = () => undefined;
   const runtime = createRuntime({
     db: handle.db,
-    dwar: mockDwar({}),
+    dwar: mockDwar({
+      agent: () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+        }),
+    }),
     yaad: mockYaad(),
     ghar: mockGhar(), nas: mockNas(),
     config,

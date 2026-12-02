@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { agentIdSchema } from "../../agent-id.js";
-import { activityBudgetChars, activityRows, localTime } from "../../runtime/activity.js";
+import { activityRows, localTime } from "../../runtime/activity.js";
 import { ACTIVITY_KINDS } from "../../types/domain.js";
 import { defineTool } from "../types.js";
 import { failWithoutAgentIdentity, ok, requireAgent } from "../shared.js";
@@ -14,11 +14,14 @@ const input = z
   })
   .strict();
 
+/** The most characters of activity lines one call returns (about 5k tokens); `since` reaches further back. */
+const ACTIVITY_MAX_CHARS = 12_000;
+
 /** Read what an agent did. */
 export const myActivity = defineTool({
   name: "my_activity",
   description:
-    "What an agent did, newest first: site reads, stores, recall digests, sends, reminders and stops, each with the time and a short account. hath writes it from tool results. Use it to answer \"when did you last…\": a read of a site is a site_read row whose subject names the host. No row means it was not done, and you say so. Yours by default; pass agent_id to read another agent's. Returns { agent_id, activity: [{ at, kind, subject, digest, job }] }, [] when nothing matches.",
+    "What an agent did, newest first: site reads, stores, recall digests, sends, reminders and stops, each with the time and a short account. hath writes it from tool results. Use it to answer \"when did you last…\": a read of a site is a site_read row whose subject names the host. No row means it was not done, and you say so. Yours by default; pass agent_id to read another agent's. Returns { agent_id, activity: [{ at, kind, subject, digest }] }, [] when nothing matches.",
   input,
   inputSchema: {
     type: "object",
@@ -41,11 +44,11 @@ export const myActivity = defineTool({
       ...(parsed.since !== undefined ? { since: new Date(parsed.since) } : {}),
       ...(parsed.kind !== undefined ? { kind: parsed.kind } : {}),
       ...(parsed.host !== undefined ? { host: parsed.host } : {}),
-      maxChars: activityBudgetChars(ctx.promptCeilingTokens, ctx.activityCeilingShare),
+      maxChars: ACTIVITY_MAX_CHARS,
     });
     return ok({
       agent_id: agentId,
-      activity: rows.map((row) => ({ at: localTime(row.at), kind: row.kind, subject: row.subject, digest: row.digest, job: row.jobId })),
+      activity: rows.map((row) => ({ at: localTime(row.at), kind: row.kind, subject: row.subject, digest: row.digest })),
     });
   },
 });

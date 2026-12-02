@@ -1,7 +1,7 @@
 /**
- * Reminders: an agent's own later wakes, one-shot or recurring, in one table. This module is the
+ * Reminders: an agent's own later runs, one-shot or recurring, in one table. This module is the
  * clock math (when a reminder runs next, in the box's zone), the parsing of what the agent writes
- * (`in`, `at`, `every`), the cadence as the agent reads it, and the block a fresh-job firing shows.
+ * (`in`, `at`, `every`), and the cadence as the agent reads it.
  * The tools are in tools/hath/reminders.ts and the firing is the scheduler's.
  *
  * Wall-clock times are the box's zone (the process `TZ`): each candidate is built from local date
@@ -11,9 +11,6 @@
  */
 
 import { format, formatISO } from "date-fns";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
-import type { Db } from "../db/client.js";
-import { agentActivity, jobs, type ReminderRow } from "../db/schema.js";
 import { WEEKDAYS, type Recurrence, type RecurrenceKind, type ReminderErrorCode, type Weekday } from "../types/domain.js";
 import { localTime } from "./activity.js";
 
@@ -254,36 +251,4 @@ export function inWords(at: Date, now: Date): string {
 /** The local ISO time of `at`, with the box's offset. */
 export function localIso(at: Date): string {
   return formatISO(at);
-}
-
-/** The stored and sent counts of one job, from the activity record. */
-async function runCounts(db: Db, agentId: string, jobId: string): Promise<{ stored: number; sent: number }> {
-  const rows = await db.execute<{ kind: string; n: number }>(sql`
-    select kind, count(*)::int as n from ${agentActivity}
-    where agent_id = ${agentId} and job_id = ${jobId} and kind in ('store', 'send')
-    group by kind
-  `);
-  return { stored: rows.find((row) => row.kind === "store")?.n ?? 0, sent: rows.find((row) => row.kind === "send")?.n ?? 0 };
-}
-
-/**
- * reminderBlock is the `[Reminder]` block of a fresh-job firing's wake: its title, that it is the
- * agent's own, its cadence, how its last run before `currentJobId` went (what it stored and
- * sent), and the note as the agent wrote it.
- */
-export async function reminderBlock(db: Db, reminder: ReminderRow, currentJobId: string): Promise<string> {
-  const [previous] = await db
-    .select()
-    .from(jobs)
-    .where(and(eq(jobs.reminderId, reminder.id), ne(jobs.id, currentJobId)))
-    .orderBy(desc(jobs.createdAt))
-    .limit(1);
-  const last =
-    previous === undefined
-      ? "first run"
-      : await runCounts(db, reminder.agentId, previous.id).then(
-          (counts) => `last run ${localTime(previous.createdAt)} (stored ${counts.stored}, sent ${counts.sent})`,
-        );
-  const name = reminder.title === null ? "[Reminder]" : `[Reminder "${reminder.title}"]`;
-  return [`${name} yours · ${cadenceLabel(reminder.recurrence, reminder.runs)} · ${last}`, reminder.note].join("\n");
 }

@@ -1,8 +1,8 @@
 /** Per-agent, in-memory control of the run in progress: what cancels its model call, and its stop flag. Dies with the process. */
 
 /**
- * Interrupts lets the rest of hath act on an agent's running loop. A message from the requester
- * of the loop's job cancels the model call in flight (`preempt`), so the loop reads it before
+ * Interrupts lets the rest of hath act on an agent's running loop. A message from Ankur cancels
+ * the model call in flight (`preempt`), so the loop reads it before
  * going on; a stop (`stop`) also ends the run at its next step. Nothing here touches an agent
  * whose loop is not running.
  */

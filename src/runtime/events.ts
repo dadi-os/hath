@@ -1,11 +1,10 @@
 /**
- * In-process pub/sub for runtime events (messages, run lifecycle, agent changes).
+ * In-process pub/sub for runtime events (messages, runs, agent changes).
  * A listener that throws is logged and skipped, so a broken subscriber cannot take down a run.
  */
 
-import type { WakeCounts } from "../db/wakes.js";
 import type { AgentIcon } from "../agent-icon.js";
-import type { AgentPresence, MessageKind, WakeReasonKind } from "../types/domain.js";
+import type { AgentPresence, MessageKind, RunCounts } from "../types/domain.js";
 import type { RuntimeLog } from "./engine.js";
 
 export type RuntimeEvent =
@@ -16,40 +15,26 @@ export type RuntimeEvent =
       to_agent_id: string | null;
       content: string;
       seq: number;
-      /** notice for hath's word that an agent's work stopped; left out on a message someone wrote. */
+      /** Left out on a message someone wrote: `notice` for hath's word, `reminder` for a reminder firing. */
       kind?: MessageKind;
       at: string;
     }
   /** Ankur read `agent_id`'s thread through `read_seq`, on any device. */
   | { type: "thread_read"; agent_id: string; read_seq: number; unread: number; at: string }
-  | { type: "run_started"; agent_id: string; at: string }
-  | { type: "run_finished"; agent_id: string; at: string }
-  | {
-      type: "run_failed";
-      agent_id: string;
-      message: string;
-      at: string;
-    }
-  /** A wake began; `reason` is why, as stored on its `wakes` row. */
-  | {
-      type: "wake_started";
-      agent_id: string;
-      wake_id: string;
-      reason: { kind: WakeReasonKind; ref: string | null };
-      at: string;
-    }
-  /** A wake ended; `outcome` is `waiting` (the agent watches a task or agent), `yielded`, or `failed`. */
-  | { type: "wake_ended"; agent_id: string; wake_id: string; outcome: "waiting" | "yielded" | "failed"; at: string }
+  /** A run began: the agent took up an arrival (see engine.ts). */
+  | { type: "run_started"; agent_id: string; run_id: string; at: string }
+  /** A run ended; `outcome` is `waiting` (the agent watches a task or agent), `yielded`, or `failed`. */
+  | { type: "run_ended"; agent_id: string; run_id: string; outcome: "waiting" | "yielded" | "failed"; at: string }
   /** An agent's presence changed (see presence.ts); at most once a second per agent, only when it differs from the last sent. */
   | { type: "agent_presence"; agent_id: string; presence: AgentPresence; at: string }
   /**
    * A working agent's model call is thinking: `text` is the tail of the call's summarized thinking so
-   * far (see presence-feed.ts ThoughtFeed); `step` counts the wake's model calls from 1. At most once a second per agent.
+   * far (see presence-feed.ts ThoughtFeed); `step` counts the run's model calls from 1. At most four a second per agent.
    */
   | {
       type: "agent_thought";
       agent_id: string;
-      wake_id: string;
+      run_id: string;
       step: number;
       /** The tail of the step's thinking, one line, at most 280 characters. */
       text: string;
@@ -61,8 +46,8 @@ export type RuntimeEvent =
       reset?: true;
       at: string;
     }
-  /** A running wake did more; sent at most once a second per wake, with its current counts. */
-  | { type: "wake_activity"; agent_id: string; wake_id: string; counts: WakeCounts }
+  /** A running run did more; sent at most once a second per run, with its current counts. */
+  | { type: "run_activity"; agent_id: string; run_id: string; counts: RunCounts }
   /** A router run began; `run_id` ties it to its `router_finished` or `router_failed`, and runs can overlap. */
   | { type: "router_started"; run_id: string; at: string }
   | { type: "router_finished"; run_id: string; at: string }

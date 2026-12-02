@@ -11,15 +11,13 @@ import {
   type DwarChatRequest,
   type DwarSystemBlock,
 } from "../src/types/domain.js";
-import { currentRequester, insertMessage } from "../src/db/messages.js";
 import { assembleContext } from "../src/runtime/context.js";
 import { deliverAgentMessage, deliverUserMessage } from "../src/runtime/deliver.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
-import { TranscriptStore } from "../src/runtime/transcript.js";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
-import { agentLogs, agents, jobs, messages, reminders, wakes } from "../src/db/schema.js";
+import { agentLogs, agents, messages, reminders, runs, watches } from "../src/db/schema.js";
 import { writeAgentLog } from "../src/db/logs.js";
 import {
   endTurn,
@@ -35,7 +33,6 @@ import {
   systemText,
   testConfig,
   toolUse,
-  wideWindow,
   yieldTurn,
 } from "./helpers.js";
 
@@ -405,14 +402,7 @@ test("an agent holds send_message and list_agents, and no hand_off or forward_at
     name: "thread",
     systemPrompt: "do the job",
   });
-  const ctx = await assembleContext({
-    window: wideWindow,
-    continuation: null,
-    db: handle.db,
-    serviceRoot: config.serviceRoot,
-    agentId: workerId,
-    transcript: new TranscriptStore(),
-  });
+  const ctx = await assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId: workerId });
   const names = ctx.tools.map((tool) => tool.name);
   assert.ok(names.includes(SEND_MESSAGE));
   assert.ok(names.includes(LIST_AGENTS));
@@ -440,7 +430,7 @@ test("a tool an agent does not hold writes nothing to another agent's mailbox", 
     config,
     log: silentLog,
   });
-  const before = runtime.transcript.transcriptFor(targetId).length;
+  const before = runtime.transcript.inboundAfter(targetId, 0).length;
   const result = await executeTool(runtime.toolContext(callerId), {
     type: "tool_use",
     id: "d1",
@@ -449,19 +439,21 @@ test("a tool an agent does not hold writes nothing to another agent's mailbox", 
   });
   assert.equal(result.isError, true);
   assert.match(result.content, /unknown tool/);
-  const after = runtime.transcript.transcriptFor(targetId).length;
+  const after = runtime.transcript.inboundAfter(targetId, 0).length;
   assert.equal(before, after);
 });
 
-test("enqueue starts a run whose first request names why the agent woke", async () => {
+test("enqueue starts a run whose first request ends on the message that started it, with no header", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const callerId = await insertAgent(handle.db, { name: "wake-caller", systemPrompt: "wake" });
   const dwar = mockDwar({ agent: async () => yieldTurn("woken") });
   const runtime = createRuntime({ db: handle.db, dwar, ghar: mockGhar(), nas: mockNas(), yaad: mockYaad(), config, log: silentLog });
-  runtime.enqueue(callerId, "a nudge from the test");
+  await deliverUserMessage(runtime.deliver, callerId, "a nudge from the test");
   await runtime.waitUntilIdle();
   assert.equal(dwar.agentCalls.length, 1);
-  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[Wake\] a nudge from the test · no job/);
+  const sent = dwar.agentCalls[0]!.messages;
+  assert.match(String(sent.at(-1)!.content), /^\[From: Ankur · \d{4}-\d\d-\d\dT[^\]]+\]\na nudge from the test$/);
+  assert.doesNotMatch(JSON.stringify(sent), /\[Wake\]|job #/);
 });
 
 test("a run queued behind one that already read everything ends without a model call", async () => {
@@ -469,8 +461,8 @@ test("a run queued behind one that already read everything ends without a model 
   const callerId = await insertAgent(handle.db, { name: "quiet-reasoner", systemPrompt: "think quietly" });
   const dwar = mockDwar({ agent: async () => yieldTurn("r-yield") });
   const runtime = createRuntime({ db: handle.db, dwar, ghar: mockGhar(), nas: mockNas(), yaad: mockYaad(), config, log: silentLog });
-  runtime.enqueue(callerId, "first");
-  runtime.enqueue(callerId, "second");
+  runtime.enqueue(callerId, null);
+  runtime.enqueue(callerId, null);
   await runtime.waitUntilIdle();
   assert.equal(dwar.agentCalls.length, 1);
 });
@@ -510,14 +502,7 @@ test("send_message refuses itself as a recipient, and an unknown tool is an erro
 test("an agent's tools are the whole registry and the loop tools, with no grants and no steering of another loop", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const workerId = await insertAgent(handle.db, { name: "thread", systemPrompt: "do the job" });
-  const ctx = await assembleContext({
-    window: wideWindow,
-    continuation: null,
-    db: handle.db,
-    serviceRoot: config.serviceRoot,
-    agentId: workerId,
-    transcript: new TranscriptStore(),
-  });
+  const ctx = await assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId: workerId });
   const names = ctx.tools.map((tool) => tool.name);
   for (const held of [SEND_MESSAGE, LIST_AGENTS, "yield", "recall_memory", "ingest_memory", "steer_browser", "stop_task", "my_activity", "set_reminder", "list_reminders", "cancel_reminder"]) {
     assert.ok(names.includes(held), held);
@@ -566,14 +551,7 @@ test("spawn_agent requires system_prompt and a catalogue icon, and the child hol
   const childId = JSON.parse(spawned.content).agent_id as string;
   const [child] = await handle.db.select().from(agents).where(eq(agents.id, childId));
   assert.equal(child?.icon, "flask");
-  const childCtx = await assembleContext({
-    window: wideWindow,
-    continuation: null,
-    db: handle.db,
-    serviceRoot: config.serviceRoot,
-    agentId: childId,
-    transcript: new TranscriptStore(),
-  });
+  const childCtx = await assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId: childId });
   assert.deepEqual(
     childCtx.tools.map((tool) => tool.name),
     [
@@ -928,7 +906,7 @@ test("as Dadi, message and send fail and deliver nothing", async () => {
     config,
     log: silentLog,
   });
-  const before = runtime.transcript.transcriptFor(targetId).length;
+  const before = runtime.transcript.inboundAfter(targetId, 0).length;
 
   const send = await executeTool(runtime.toolContext(null, "agent"), {
     type: "tool_use",
@@ -948,7 +926,7 @@ test("as Dadi, message and send fail and deliver nothing", async () => {
   assert.equal(dispatch.isError, true);
   assert.match(dispatch.content, /agent identity/);
 
-  assert.equal(runtime.transcript.transcriptFor(targetId).length, before);
+  assert.equal(runtime.transcript.inboundAfter(targetId, 0).length, before);
 });
 
 test("an agent holds the whole registry in a fixed order, and list_agents among the loop tools", async () => {
@@ -957,14 +935,7 @@ test("an agent holds the whole registry in a fixed order, and list_agents among 
     name: "no-grants",
     systemPrompt: "empty",
   });
-  const agentContext = await assembleContext({
-    window: wideWindow,
-    continuation: null,
-    db: handle.db,
-    serviceRoot: config.serviceRoot,
-    agentId,
-    transcript: new TranscriptStore(),
-  });
+  const agentContext = await assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId });
   assert.deepEqual(agentContext.tools.map((tool) => tool.name), [
     "spawn_agent",
     "get_device",
@@ -1268,7 +1239,7 @@ test("every agent's system lists every active agent, reader and workers included
   const set = await modify({ agent_id: browserId, description: "Owns: Every browser.\nAsk for: a browser worker for a site you name." });
   assert.equal(set.isError, false, set.content);
 
-  const ctx = await assembleContext({ window: wideWindow, continuation: null, db: handle.db, serviceRoot: config.serviceRoot, agentId: ownerId, transcript: new TranscriptStore() });
+  const ctx = await assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId: ownerId });
   const text = systemText(ctx.system);
   assert.match(text, /- dir-browser-manager\n {2}Owns: Every browser\.\n {2}Ask for: a browser worker for a site you name\./);
   assert.match(text, /- dir-course-helper\n {2}\(no description yet\) You help\./);
@@ -1277,7 +1248,7 @@ test("every agent's system lists every active agent, reader and workers included
   assert.deepEqual([...text.matchAll(/^- (dir-[a-z0-9-]+)$/gm)].map((hit) => hit[1]), ["dir-browser-manager", "dir-browser-worker-1", "dir-course-helper", "dir-course-owner"]);
   assert.doesNotMatch(text, /your child|your parent|You have no directory entry yet/);
 
-  const own = await assembleContext({ window: wideWindow, continuation: null, db: handle.db, serviceRoot: config.serviceRoot, agentId: browserId, transcript: new TranscriptStore() });
+  const own = await assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId: browserId });
   const shared = (system: DwarChatRequest["system"]) => (system as DwarSystemBlock[])[0]!.text;
   assert.equal(shared(own.system), shared(ctx.system));
 });
@@ -1395,7 +1366,7 @@ test("executeTool refuses a registry tool for a retired agent", async () => {
   assert.equal(refused.content, `retired: agent ${retired} is retired`);
 });
 
-test("a failed run is reported to the parent and wakes it", async () => {
+test("a failed run is reported to the agents waiting on it, and wakes them", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const parentId = await insertAgent(handle.db, { id: "failure-parent", systemPrompt: "parent" });
   const childId = await insertAgent(handle.db, {
@@ -1422,7 +1393,8 @@ test("a failed run is reported to the parent and wakes it", async () => {
     log: silentLog,
   });
 
-  runtime.enqueue(childId);
+  await handle.db.insert(watches).values({ agentId: parentId, targets: [childId], dueAt: new Date(Date.now() + 3_600_000) });
+  runtime.enqueue(childId, null);
   await runtime.waitUntilIdle();
 
   const sent = await handle.db.select().from(messages).where(eq(messages.fromAgentId, childId));
@@ -1432,31 +1404,7 @@ test("a failed run is reported to the parent and wakes it", async () => {
   assert.ok(conversed.some((body) => body.includes("Dwar is unreachable")));
 });
 
-test("currentRequester is whoever most recently wrote after opening the line, never a downstream reply, else the parent", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const parentId = await insertAgent(handle.db, { id: "req-parent", systemPrompt: "parent" });
-  const agentId = await insertAgent(handle.db, { id: "req-agent", systemPrompt: "agent", parentAgentId: parentId });
-  const askerId = await insertAgent(handle.db, { id: "req-asker", systemPrompt: "asker" });
-  const managerId = await insertAgent(handle.db, { id: "req-manager", systemPrompt: "manager" });
-  const workerId = await insertAgent(handle.db, { id: "req-worker", systemPrompt: "worker", parentAgentId: managerId });
-  const send = (fromAgentId: string | null, toAgentId: string | null, content: string, kind: "message" | "notice" = "message") =>
-    insertMessage(handle.db, { fromAgentId, toAgentId, content, kind });
-
-  assert.equal(await currentRequester(handle.db, agentId), parentId);
-  await send(null, agentId, "check my email");
-  assert.equal(await currentRequester(handle.db, agentId), null);
-  await send(askerId, agentId, "find me a browser");
-  await send(agentId, agentId, "note to self");
-  await send(workerId, agentId, "req-worker stopped before finishing because of an error.", "notice");
-  assert.equal(await currentRequester(handle.db, agentId), askerId);
-
-  await send(agentId, workerId, "search for MSU alumni");
-  await send(workerId, agentId, "found 12 candidates");
-  assert.equal(await currentRequester(handle.db, agentId), askerId);
-  assert.equal(await currentRequester(handle.db, workerId), agentId);
-});
-
-test("a run that fails on Ankur's job sends him nothing: hath logs its own failures", async () => {
+test("a run that fails on Ankur's message sends him nothing: hath logs its own failures", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const parentId = await insertAgent(handle.db, { id: "conv-failure-parent", systemPrompt: "parent" });
   const childId = await insertAgent(handle.db, {
@@ -1492,7 +1440,7 @@ test("a run that fails on Ankur's job sends him nothing: hath logs its own failu
   assert.deepEqual(sent, [], "no notice, no message to Ankur");
 });
 
-test("an agent that fails on Ankur's job sends him nothing and leaves the job open, and the wake's rows share its id", async () => {
+test("an agent that fails sends Ankur nothing, and the run's rows share its id", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const childId = await insertAgent(handle.db, { id: "failing-reasoner", systemPrompt: "child" });
   let reasoned = 0;
@@ -1523,16 +1471,14 @@ test("an agent that fails on Ankur's job sends him nothing and leaves the job op
 
   const sent = await handle.db.select().from(messages).where(eq(messages.fromAgentId, childId));
   assert.deepEqual(sent, [], sent.map((row) => row.content).join(" | "));
-  const [job] = await handle.db.select().from(jobs).where(eq(jobs.agentId, childId));
-  assert.equal(job?.state, "open", "hath never decides from outside that a job stalled");
 
   const logs = await handle.db.select().from(agentLogs).where(eq(agentLogs.agentId, childId));
-  const wakeIds = new Set(logs.map((log) => log.wakeId));
-  assert.equal(wakeIds.size, 1);
-  assert.notEqual([...wakeIds][0], null);
+  const runIds = new Set(logs.map((log) => log.runId));
+  assert.equal(runIds.size, 1);
+  assert.notEqual([...runIds][0], null);
 });
 
-test("the same failure on every wake is reported once to a waiting agent until a run finishes cleanly", async () => {
+test("the same failure on every run is reported once to a waiting agent until a run finishes cleanly", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const requesterId = await insertAgent(handle.db, { id: "repeat-failure-requester", systemPrompt: "requester" });
   const childId = await insertAgent(handle.db, { id: "repeat-failure-child", systemPrompt: "child" });
@@ -1556,11 +1502,14 @@ test("the same failure on every wake is reported once to a waiting agent until a
     log: silentLog,
   });
   const deps = runtime.deliver;
+  const watch = () => handle.db.insert(watches).values({ agentId: requesterId, targets: [childId], dueAt: new Date(Date.now() + 3_600_000) }).onConflictDoNothing();
   const reports = async () =>
     (await handle.db.select().from(messages).where(eq(messages.fromAgentId, childId))).filter((m) => m.kind === "notice").length;
 
+  await watch();
   await deliverAgentMessage(deps, { fromAgentId: requesterId, toAgentId: childId, content: "status?" });
   await runtime.waitUntilIdle();
+  await watch();
   await deliverAgentMessage(deps, { fromAgentId: requesterId, toAgentId: childId, content: "status again?" });
   await runtime.waitUntilIdle();
   assert.equal(await reports(), 1);
@@ -1569,6 +1518,7 @@ test("the same failure on every wake is reported once to a waiting agent until a
   await deliverAgentMessage(deps, { fromAgentId: requesterId, toAgentId: childId, content: "back up?" });
   await runtime.waitUntilIdle();
   broken = true;
+  await watch();
   await deliverAgentMessage(deps, { fromAgentId: requesterId, toAgentId: childId, content: "and now?" });
   await runtime.waitUntilIdle();
   assert.equal(await reports(), 2);
@@ -1578,7 +1528,7 @@ test("a run for a missing agent calls nothing", { timeout: 10_000 }, async () =>
   await resetRuntime(handle.sql, handle.db, config);
   const dwar = mockDwar({});
   const runtime = createRuntime({ db: handle.db, dwar, ghar: mockGhar(), nas: mockNas(), yaad: mockYaad(), config, log: silentLog });
-  runtime.enqueue("ghost-agent");
+  runtime.enqueue("ghost-agent", null);
   await runtime.waitUntilIdle();
 
   assert.equal(dwar.agentCalls.length, 0);
@@ -1608,7 +1558,7 @@ test("the agent logs each model turn whole before its tools run, and each result
     },
   });
   const runtime = createRuntime({ db: handle.db, dwar, ghar: mockGhar(), nas: mockNas(), yaad: mockYaad(), config, log: silentLog });
-  runtime.enqueue(workerId);
+  runtime.enqueue(workerId, null);
   await runtime.waitUntilIdle();
 
   assert.ok(dwar.agentCalls.every((request) => request.tool_choice === "auto"));
@@ -1630,43 +1580,42 @@ test("the agent logs each model turn whole before its tools run, and each result
   assert.equal(result.is_error, false);
 });
 
-test("a wake gets a row when created, ended_at when its runs release, and the error of a run that failed", async () => {
+test("a run gets a row when it starts, ended_at when its passes finish, and the error of a pass that failed", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  const okId = await insertAgent(handle.db, { id: "wake-row-ok", systemPrompt: "ok" });
-  const failId = await insertAgent(handle.db, { id: "wake-row-fail", systemPrompt: "fail" });
+  const okId = await insertAgent(handle.db, { id: "run-row-ok", systemPrompt: "ok" });
+  const failId = await insertAgent(handle.db, { id: "run-row-fail", systemPrompt: "fail" });
   let failing = false;
   const dwar = mockDwar({
     agent: async () => {
       if (failing) {
         throw new Error("dwar exploded");
       }
-      return yieldTurn("wake-row-yield");
+      return yieldTurn("run-row-yield");
     },
   });
   const runtime = createRuntime({ db: handle.db, dwar, ghar: mockGhar(), nas: mockNas(), yaad: mockYaad(), config, log: silentLog });
   const seen: string[] = [];
   runtime.events.subscribe((event) => {
-    if (event.type === "wake_started" || event.type === "wake_ended") {
-      seen.push(`${event.type}:${event.agent_id}`);
+    if (event.type === "run_started" || event.type === "run_ended") {
+      seen.push(`${event.type}:${event.agent_id}${event.type === "run_ended" ? `:${event.outcome}` : ""}`);
     }
   });
-  const okWake = runtime.enqueue(okId, undefined, { kind: "recovery", ref: null, openedByMessageId: null });
+  const okRun = runtime.enqueue(okId, null);
   await runtime.waitUntilIdle();
   failing = true;
-  const failWake = runtime.enqueue(failId);
+  const failRun = runtime.enqueue(failId, null);
   await runtime.waitUntilIdle();
 
-  const [okRow] = await handle.db.select().from(wakes).where(eq(wakes.id, okWake));
+  const [okRow] = await handle.db.select().from(runs).where(eq(runs.id, okRun));
   assert.equal(okRow?.agentId, okId);
-  assert.equal(okRow?.reasonKind, "recovery");
+  assert.equal(okRow?.openedByMessageId, null);
   assert.ok(okRow?.endedAt);
   assert.equal(okRow?.error, null);
-  const [failRow] = await handle.db.select().from(wakes).where(eq(wakes.id, failWake));
-  assert.equal(failRow?.reasonKind, "manual");
+  const [failRow] = await handle.db.select().from(runs).where(eq(runs.id, failRun));
   assert.ok(failRow?.endedAt);
   assert.match(failRow?.error ?? "", /^run failed: dwar exploded/);
   assert.deepEqual(
     seen.sort(),
-    [`wake_ended:${failId}`, `wake_ended:${okId}`, `wake_started:${failId}`, `wake_started:${okId}`].sort(),
+    [`run_ended:${failId}:failed`, `run_ended:${okId}:yielded`, `run_started:${failId}`, `run_started:${okId}`].sort(),
   );
 });

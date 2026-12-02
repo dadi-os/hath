@@ -16,7 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { AgentIcon } from "../agent-icon.js";
-import type { ActivityKind, JobState, MessageStatus, MessageKind, Recurrence, WakeReasonKind } from "../types/domain.js";
+import type { ActivityKind, MessageKind, Recurrence } from "../types/domain.js";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -57,20 +57,13 @@ export const agentLogs = pgTable(
     agentId: text("agent_id").references(() => agents.id, { onDelete: "cascade" }),
     event: text("event").notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
-    /**
-     * The wake this row belongs to (see runtime/wake.ts): its turns and tool results.
-     * Null for the router, rows from before wake ids,
-     * and runtime reports written outside any wake (boot recovery).
-     */
-    wakeId: uuid("wake_id"),
-    /** The job the wake was on when the row was written (see jobs); null for the router and for rows from before jobs were stamped. */
-    jobId: uuid("job_id"),
+    /** The run this row belongs to (see `runs`); null for the router and for rows from before runs were stamped. */
+    runId: uuid("run_id"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (table) => [
     index("agent_logs_agent_id_created_at_idx").on(table.agentId, table.createdAt),
-    index("agent_logs_wake_id_idx").on(table.wakeId),
-    index("agent_logs_job_id_idx").on(table.jobId),
+    index("agent_logs_run_id_idx").on(table.runId),
     index("agent_logs_tool_use_id_idx")
       .on(sql`(${table.payload}->>'tool_use_id')`)
       .where(sql`${table.event} = 'tool_result'`),
@@ -93,70 +86,52 @@ export const messages = pgTable(
     fromAgentId: text("from_agent_id").references(() => agents.id, { onDelete: "cascade" }),
     toAgentId: text("to_agent_id").references(() => agents.id, { onDelete: "cascade" }),
     content: text("content").notNull(),
-    /** What an agent's message to whoever gave it the job says about that job; null on every other message. */
-    status: text("status").$type<MessageStatus>(),
     /**
-     * message, or notice: hath's own word that an agent's work stopped (a failed run, a job
-     * left unfinished, a restart), between the agent it is about and its requester. A notice
-     * is never chat: no one wrote it, it opens no job and makes no one a requester.
-     * utterance: what Ankur said to the router (from and to null), which is no one's message.
+     * message: someone wrote it. notice: hath's own word to an agent (a helper's report, a wait
+     * that timed out, an async result, a failed run, a restart), never chat. reminder: one of the
+     * agent's reminders fired (from and to the agent). utterance: what Ankur said to the router
+     * (from and to null), which is no one's message.
      */
     kind: text("kind").$type<MessageKind>().notNull().default("message"),
-    /** The recipient wake this message opened or joined (see `wakes`); null when it woke no one. */
-    wakeId: uuid("wake_id"),
+    /** The title of the reminder that fired, on a `reminder` message that had one; null on every other. */
+    reminderTitle: text("reminder_title"),
     /**
-     * The job the message belongs to (see runtime/job-of.ts): stamped on every delivered inbound
-     * message and on every message an agent sends; null on rows from before jobs were stamped
-     * and on messages that belong to no job.
+     * The run of the recipient this message opened or joined (see `runs`); on a message to Ankur,
+     * the sending agent's run. Null when it belongs to no run.
      */
-    jobId: uuid("job_id"),
-    /** `hath` on a message hath sent for the agent (an answer-by notice); null on every other. */
-    sentBy: text("sent_by").$type<"hath">(),
+    runId: uuid("run_id"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("messages_seq_idx").on(table.seq),
-    index("messages_job_id_idx").on(table.jobId),
-    check("messages_sent_by_check", sql`${table.sentBy} IS NULL OR ${table.sentBy} = 'hath'`),
-    check("messages_kind_check", sql`${table.kind} IN ('message', 'notice', 'utterance')`),
-    index("messages_wake_id_idx").on(table.wakeId),
+    check("messages_kind_check", sql`${table.kind} IN ('message', 'notice', 'reminder', 'utterance')`),
+    check("messages_reminder_title_check", sql`${table.reminderTitle} IS NULL OR ${table.kind} = 'reminder'`),
+    index("messages_run_id_idx").on(table.runId),
     index("messages_to_agent_id_seq_idx").on(table.toAgentId, table.seq),
     index("messages_from_agent_id_seq_idx").on(table.fromAgentId, table.seq),
     index("messages_created_at_idx").on(table.createdAt),
-    check(
-      "messages_status_check",
-      sql`${table.status} IS NULL OR ${table.status} IN ('needs_input', 'blocked', 'done')`,
-    ),
   ],
 );
 
 /**
- * One stretch of an agent's work (see runtime/wake.ts): written when the wake is created,
- * `ended_at` set when the last run releases, `error` set when a run died or boot
- * recovery cut it. `reason_ref` is the sender agent id for `message`, the schedule id for
- * `schedule`, else null. `opened_by_message_id` is a soft reference to `messages.id`.
+ * A run: one stretch of an agent's work, from the arrival that started it until the agent went
+ * idle (see runtime/engine.ts). Written when the run starts, `ended_at` set when it ends, `error`
+ * set when it failed or a restart cut it. `opened_by_message_id` is a soft reference to the
+ * `messages` row that started it; null for a run started by hand or by boot recovery.
  */
-export const wakes = pgTable(
-  "wakes",
+export const runs = pgTable(
+  "runs",
   {
     id: uuid("id").primaryKey(),
     agentId: text("agent_id")
       .notNull()
       .references(() => agents.id, { onDelete: "cascade" }),
-    reasonKind: text("reason_kind").$type<WakeReasonKind>().notNull(),
-    reasonRef: text("reason_ref"),
     openedByMessageId: uuid("opened_by_message_id"),
     startedAt: timestamptz("started_at").notNull().defaultNow(),
     endedAt: timestamptz("ended_at"),
     error: text("error"),
   },
-  (table) => [
-    index("wakes_agent_id_started_at_idx").on(table.agentId, table.startedAt.desc(), table.id),
-    check(
-      "wakes_reason_kind_check",
-      sql`${table.reasonKind} IN ('message', 'schedule', 'recovery', 'steer', 'manual')`,
-    ),
-  ],
+  (table) => [index("runs_agent_id_started_at_idx").on(table.agentId, table.startedAt.desc(), table.id)],
 );
 
 /**
@@ -173,65 +148,11 @@ export const threadReads = pgTable("thread_reads", {
 });
 
 /**
- * A job: the work an agent does for one requester, or for itself. The requester's first
- * message opens a job and its later ones join it, until the agent reports done or blocked,
- * hath closes it when the agent's wake ends, or Ankur stops it (see runtime/job-of.ts).
- *
- * - `requester_id`: null is Ankur; the agent's own id is no one: a reminder's fresh job, or a reminder
- *   that outlived its job.
- * - `state`: `open`, `needs_input` while the agent's question waits on the requester, then
- *   `done`, `blocked`, `stopped`, or `noop` for a message that needed no work.
- * - `reminder_id`: the reminder whose firing opened the job as a fresh job with no requester (see
- *   `reminders`); null on every other.
- * - `answer_by`: when Ankur's answer is due; null on every job that is not his.
- * - `question_seq`: the agent's open `needs_input` message, cleared by the requester's next message.
- * - `opened_seq` is also the job's number in the wake header.
- */
-export const jobs = pgTable(
-  "jobs",
-  {
-    id: uuid("id").primaryKey(),
-    requesterId: text("requester_id").references(() => agents.id, { onDelete: "cascade" }),
-    agentId: text("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "cascade" }),
-    state: text("state").$type<JobState>().notNull(),
-    openedSeq: bigint("opened_seq", { mode: "number" }).notNull(),
-    questionSeq: bigint("question_seq", { mode: "number" }),
-    closedSeq: bigint("closed_seq", { mode: "number" }),
-    reminderId: uuid("reminder_id"),
-    answerBy: timestamptz("answer_by"),
-    /** When hath told the agent that its answer time passed with the job still open; null until it does (see runtime/answer-by.ts). */
-    answerNoticedAt: timestamptz("answer_noticed_at"),
-    stoppedAt: timestamptz("stopped_at"),
-    stoppedBy: text("stopped_by"),
-    createdAt: timestamptz("created_at").notNull().defaultNow(),
-    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
-  },
-  (table) => [
-    uniqueIndex("jobs_open_line_idx")
-      .on(table.requesterId, table.agentId)
-      .where(sql`${table.state} IN ('open', 'needs_input') AND ${table.requesterId} IS DISTINCT FROM ${table.agentId}`),
-    index("jobs_agent_id_idx").on(table.agentId),
-    index("jobs_requester_id_idx").on(table.requesterId),
-    check(
-      "jobs_state_check",
-      sql`${table.state} IN ('open', 'needs_input', 'done', 'blocked', 'noop', 'stopped')`,
-    ),
-    check(
-      "jobs_stopped_check",
-      sql`(${table.state} = 'stopped') = (${table.stoppedAt} IS NOT NULL)`,
-    ),
-  ],
-);
-
-/**
- * A reminder: an agent's own later wake (see runtime/reminders.ts). One-shot when `recurrence` is
- * null (the row is deleted when it fires), recurring otherwise (`next_run_at` moves on; the row
- * goes inactive when `max_runs` ends it, or when it is cancelled). `job_id` set means
- * each firing continues that job; null means each firing opens a fresh job with no requester
- * (`jobs.reminder_id` names the reminder) and closes the previous run's (`last_job_id`).
- * `title` is the agent's handle, unique among its reminders.
+ * A reminder: an agent's own later message to itself (see runtime/reminders.ts). One-shot when
+ * `recurrence` is null (the row is deleted when it fires), recurring otherwise (`next_run_at` moves
+ * on; the row goes inactive when `max_runs` ends it, or when it is cancelled). Each firing starts
+ * the agent with a `reminder` message carrying the note. `title` is the agent's handle, unique
+ * among its reminders.
  */
 export const reminders = pgTable(
   "reminders",
@@ -246,17 +167,14 @@ export const reminders = pgTable(
     recurrence: jsonb("recurrence").$type<Recurrence>(),
     /** How many times it has fired. */
     runs: integer("runs").notNull().default(0),
-    jobId: uuid("job_id").references(() => jobs.id, { onDelete: "cascade" }),
     nextRunAt: timestamptz("next_run_at").notNull(),
     lastRunAt: timestamptz("last_run_at"),
-    lastJobId: uuid("last_job_id"),
     active: boolean("active").notNull().default(true),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("reminders_agent_title_idx").on(table.agentId, table.title).where(sql`${table.title} IS NOT NULL`),
     index("reminders_next_run_at_idx").on(table.nextRunAt).where(sql`${table.active}`),
-    index("reminders_job_id_idx").on(table.jobId),
     check("reminders_title_check", sql`${table.title} IS NULL OR length(${table.title}) > 0`),
     check("reminders_runs_check", sql`${table.runs} >= 0`),
   ],
@@ -274,7 +192,6 @@ export const agentActivity = pgTable(
     agentId: text("agent_id")
       .notNull()
       .references(() => agents.id, { onDelete: "cascade" }),
-    jobId: uuid("job_id"),
     at: timestamptz("at").notNull().defaultNow(),
     kind: text("kind").$type<ActivityKind>().notNull(),
     subject: text("subject").notNull(),
@@ -282,7 +199,6 @@ export const agentActivity = pgTable(
   },
   (table) => [
     index("agent_activity_agent_id_at_idx").on(table.agentId, table.at),
-    index("agent_activity_job_id_idx").on(table.jobId),
     check(
       "agent_activity_kind_check",
       sql`${table.kind} IN ('site_read', 'store', 'recall_digest', 'send', 'reminder', 'stop')`,
@@ -291,8 +207,9 @@ export const agentActivity = pgTable(
 );
 
 /**
- * The job each helper task was last steered in, so the task's report joins that job (see
- * runtime/job-of.ts). One row per task; a steer replaces it. `message` is the steer's text.
+ * Who last steered each helper task, so its report reaches that agent's stop and waits (see
+ * runtime/stop.ts, runtime/pending.ts). One row per task; a steer replaces it. `message` is the
+ * steer's text.
  */
 export const helperSteers = pgTable("helper_steers", {
   /** The task's address, such as `task/browser/3`. */
@@ -300,7 +217,6 @@ export const helperSteers = pgTable("helper_steers", {
   agentId: text("agent_id")
     .notNull()
     .references(() => agents.id, { onDelete: "cascade" }),
-  jobId: uuid("job_id"),
   message: text("message").notNull(),
   steeredAt: timestamptz("steered_at").notNull().defaultNow(),
 });
@@ -345,8 +261,6 @@ export const watches = pgTable("watches", {
   targets: text("targets").array().notNull(),
   since: timestamptz("since").notNull().defaultNow(),
   dueAt: timestamptz("due_at").notNull(),
-  /** The job the wait was made in: a timeout joins it (see runtime/job-of.ts). */
-  jobId: uuid("job_id"),
 });
 
 export type AgentRow = typeof agents.$inferSelect;
@@ -354,6 +268,5 @@ export type AgentLogRow = typeof agentLogs.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type ReminderRow = typeof reminders.$inferSelect;
 export type ActivityRow = typeof agentActivity.$inferSelect;
-export type JobRow = typeof jobs.$inferSelect;
 export type WatchRow = typeof watches.$inferSelect;
-export type WakeRow = typeof wakes.$inferSelect;
+export type RunRow = typeof runs.$inferSelect;

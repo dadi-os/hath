@@ -3,15 +3,14 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { migrate } from "../src/db/migrate.js";
-import { agentLogs, jobs, pendingAsync, reminders, wakes, watches } from "../src/db/schema.js";
+import { pendingAsync, runs, watches } from "../src/db/schema.js";
 import { reportLostAsync } from "../src/runtime/async.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
 import { pendingItems } from "../src/runtime/pending.js";
 import { recordPendingWatch } from "../src/runtime/watches.js";
-import { yieldReminder } from "../src/runtime/yield-reminder.js";
 import type { DwarChatRequest } from "../src/types/domain.js";
-import { deliverAgentMessage, deliverUserMessage } from "../src/runtime/deliver.js";
+import { deliverAgentMessage } from "../src/runtime/deliver.js";
 import {
   insertAgent,
   mockDwar,
@@ -22,7 +21,6 @@ import {
   resetRuntime,
   silentLog,
   testConfig,
-  toolUse,
   yieldTurn,
 } from "./helpers.js";
 
@@ -54,20 +52,6 @@ function quiet(runtime: ReturnType<typeof harness>["runtime"]) {
   return { ...runtime.deliver, enqueue: () => randomUUID(), preempt: () => {} };
 }
 
-/** An agent holding the open job `requester`, another agent, gave it, and a tool context standing in that job. */
-async function inAgentJob(runtime: ReturnType<typeof harness>["runtime"], agentId: string, requester: string, words = "when is my exam?") {
-  await deliverAgentMessage(quiet(runtime), { fromAgentId: requester, toAgentId: agentId, content: words });
-  const [job] = await handle.db.select().from(jobs).where(eq(jobs.agentId, agentId));
-  return { job: job!, ctx: { ...runtime.toolContext(agentId), jobId: job!.id } };
-}
-
-/** An agent holding Ankur's open job, and a tool context standing in that job. */
-async function inJob(runtime: ReturnType<typeof harness>["runtime"], agentId: string, words = "when is my exam?") {
-  await deliverUserMessage(quiet(runtime), agentId, words);
-  const [job] = await handle.db.select().from(jobs).where(eq(jobs.agentId, agentId));
-  return { job: job!, ctx: { ...runtime.toolContext(agentId), jobId: job!.id } };
-}
-
 test("ingest_memory returns what Yaad stored in the call, and a failure comes back as an error with nothing left pending", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "remember", systemPrompt: "remembers" });
@@ -96,7 +80,7 @@ test("a call a restart cut short is reported lost at boot, and the agent wakes f
   await runtime.waitUntilIdle();
 
   assert.equal(lost, 1);
-  assert.match(runtime.transcript.transcriptFor("remember").at(-1)!.content, /^Result of control_device \(ing-3\) lost: hath restarted/);
+  assert.match(runtime.transcript.inboundAfter("remember", 0).at(-1)!.content, /^Result of control_device \(ing-3\) lost: hath restarted/);
   assert.equal(dwar.agentCalls.length, 1);
   assert.equal((await handle.db.select().from(pendingAsync)).length, 0);
 });
@@ -126,26 +110,38 @@ test("a large ingest result is saved to a file and the call shows its start and 
   assert.ok(nas.files.get(`${config.files.dir}/results/ing-4.txt`)!.length > 4_000);
 });
 
-test("a run's end watches the job's unanswered asks and working helper tasks, and records nothing when none are pending", async () => {
+test("a run's end watches the agent's unanswered asks and working helper tasks, and records nothing when none are pending", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "waiter", systemPrompt: "waits" });
   await insertAgent(handle.db, { id: "other", systemPrompt: "other" });
   const { runtime, nas } = harness();
-  const { job, ctx } = await inJob(runtime, "waiter");
+  const ctx = runtime.toolContext("waiter");
 
-  await recordPendingWatch(handle.db, nas, "waiter", job.id, 10);
+  await recordPendingWatch(handle.db, nas, "waiter", 10);
   assert.equal((await handle.db.select().from(watches).where(eq(watches.agentId, "waiter"))).length, 0, "nothing pending, so no watch");
 
-  await deliverAgentMessage(quiet(runtime), { fromAgentId: "waiter", toAgentId: "other", content: "what do you know?", jobId: job.id });
+  await deliverAgentMessage(quiet(runtime), { fromAgentId: "waiter", toAgentId: "other", content: "what do you know?" });
   await executeTool(ctx, call("s1", "steer_browser", { message: "go" }));
-  await recordPendingWatch(handle.db, nas, "waiter", job.id, 10);
+  await recordPendingWatch(handle.db, nas, "waiter", 10);
   const [watch] = await handle.db.select().from(watches).where(eq(watches.agentId, "waiter"));
   assert.deepEqual(watch?.targets, ["other", "task/browser/1"]);
   assert.ok(Math.abs(watch!.dueAt.getTime() - Date.now() - 10 * 60_000) < 5_000);
 
   await deliverAgentMessage(quiet(runtime), { fromAgentId: "other", toAgentId: "waiter", content: "this much" });
-  await recordPendingWatch(handle.db, nas, "waiter", job.id, 10);
+  await recordPendingWatch(handle.db, nas, "waiter", 10);
   assert.deepEqual((await handle.db.select().from(watches).where(eq(watches.agentId, "waiter")))[0]?.targets, ["task/browser/1"], "an answered ask is no longer waited on");
+});
+
+test("a reply is not an ask: a message to an agent whose message arrived in the run that sent it", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  await insertAgent(handle.db, { id: "waiter", systemPrompt: "waits" });
+  await insertAgent(handle.db, { id: "other", systemPrompt: "other" });
+  const { runtime, nas } = harness();
+  const runId = randomUUID();
+  await handle.db.insert(runs).values({ id: runId, agentId: "waiter", openedByMessageId: null, startedAt: new Date(Date.now() - 60_000) });
+  await deliverAgentMessage({ ...quiet(runtime), enqueue: () => runId }, { fromAgentId: "other", toAgentId: "waiter", content: "can you check?" });
+  await deliverAgentMessage(quiet(runtime), { fromAgentId: "waiter", toAgentId: "other", content: "Checked: it is Thursday." });
+  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, [], "answering other is not waiting on it");
 });
 
 test("an ask is no longer waited on once the agent asked has run since and is idle with nothing pending", async () => {
@@ -153,16 +149,14 @@ test("an ask is no longer waited on once the agent asked has run since and is id
   await insertAgent(handle.db, { id: "waiter", systemPrompt: "waits" });
   await insertAgent(handle.db, { id: "other", systemPrompt: "other" });
   const { runtime, nas } = harness();
-  const { job } = await inJob(runtime, "waiter");
-  await deliverAgentMessage(quiet(runtime), { fromAgentId: "waiter", toAgentId: "other", content: "what do you know?", jobId: job.id });
-  assert.deepEqual((await pendingItems(handle.db, nas, job.id)).asks, ["other"], "it has not run since the ask");
+  await deliverAgentMessage(quiet(runtime), { fromAgentId: "waiter", toAgentId: "other", content: "what do you know?" });
+  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, ["other"], "it has not run since the ask");
 
-  const ran = { id: randomUUID(), agentId: "other", reasonKind: "message" as const, startedAt: new Date(Date.now() + 1_000), endedAt: new Date(Date.now() + 2_000) };
-  await handle.db.insert(wakes).values(ran);
-  assert.deepEqual((await pendingItems(handle.db, nas, job.id)).asks, [], "it ran and yielded without answering, so nothing is coming");
+  await handle.db.insert(runs).values({ id: randomUUID(), agentId: "other", startedAt: new Date(Date.now() + 1_000), endedAt: new Date(Date.now() + 2_000) });
+  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, [], "it ran and yielded without answering, so nothing is coming");
 
   await handle.db.insert(watches).values({ agentId: "other", targets: ["task/browser/9"], dueAt: new Date(Date.now() + 60_000) });
-  assert.deepEqual((await pendingItems(handle.db, nas, job.id)).asks, ["other"], "it waits on something of its own, so it may still answer");
+  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, ["other"], "it waits on something of its own, so it may still answer");
 });
 
 test("a due watch wakes the agent with facts about a task and an agent, and is dropped", async () => {
@@ -187,12 +181,12 @@ test("a due watch wakes the agent with facts about a task and an agent, and is d
   await runtime.waitUntilIdle();
 
   assert.equal((await handle.db.select().from(watches)).length, 0);
-  const notice = runtime.transcript.transcriptFor("waiter").at(-1)!;
+  const notice = runtime.transcript.inboundAfter("waiter", 0).at(-1)!;
   assert.match(notice.content, /^Your wait timed out after 30 minutes/);
   assert.match(notice.content, /- task\/browser\/1 is working; it last did anything 12 minutes ago\./);
   assert.match(notice.content, /- other: it has never acted; you have not messaged it\./);
   assert.equal(dwar.agentCalls.length, 1);
-  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[Wake\] wait timeout/);
+  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[Notice from hath [^\]]*\]\\nYour wait timed out/);
 });
 
 test("a watch survives a runtime restart and still falls due", async () => {
@@ -200,15 +194,14 @@ test("a watch survives a runtime restart and still falls due", async () => {
   await insertAgent(handle.db, { id: "waiter", systemPrompt: "waits" });
   await insertAgent(handle.db, { id: "other", systemPrompt: "other" });
   const first = harness();
-  const { job } = await inJob(first.runtime, "waiter");
-  await deliverAgentMessage(quiet(first.runtime), { fromAgentId: "waiter", toAgentId: "other", content: "what do you know?", jobId: job.id });
-  await recordPendingWatch(handle.db, first.nas, "waiter", job.id, 1);
+  await deliverAgentMessage(quiet(first.runtime), { fromAgentId: "waiter", toAgentId: "other", content: "what do you know?" });
+  await recordPendingWatch(handle.db, first.nas, "waiter", 1);
   const second = harness();
 
   await second.runtime.scheduler.tick(new Date(Date.now() + 2 * 60_000));
   await second.runtime.waitUntilIdle();
 
-  assert.match(second.runtime.transcript.transcriptFor("waiter").at(-1)?.content ?? "", /^Your wait timed out after \d+ minutes with nothing from what you waited on \(check-in 1 of \d+\)\.\n- other: /);
+  assert.match(second.runtime.transcript.inboundAfter("waiter", 0).at(-1)?.content ?? "", /^Your wait timed out after \d+ minutes with nothing from what you waited on \(check-in 1 of \d+\)\.\n- other: /);
 });
 
 test("a message from the agent waited on wakes the agent and drops the watch", async () => {
@@ -221,8 +214,8 @@ test("a message from the agent waited on wakes the agent and drops the watch", a
   await deliverAgentMessage(runtime.deliver, { fromAgentId: "other", toAgentId: "waiter", content: "here is the answer" });
   await runtime.waitUntilIdle();
 
-  assert.equal(dwar.agentCalls.length, 2, "the answer wakes the agent, whose yield then gets the one reminder");
-  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[Wake\] message from other/);
+  assert.equal(dwar.agentCalls.length, 1, "the answer wakes the agent once");
+  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[From: other [^\]]*\]\\nhere is the answer/);
   assert.equal((await handle.db.select().from(watches)).length, 0);
 });
 
@@ -237,80 +230,13 @@ test("the running info of GET /agents shows whether the agent runs and what it w
   const app = await buildApp(config, { db: handle.db, sql: handle.sql, dwar: mockDwar({}), yaad: mockYaad(), ghar: mockGhar(), nas, runtime });
   try {
     const listed = (await app.inject({ method: "GET", url: "/agents" })).json() as {
-      agents: Array<{ id: string; running: { working: boolean; waiting_on: unknown; job: unknown } }>;
+      agents: Array<{ id: string; running: { working: boolean; waiting_on: unknown } }>;
     };
     const running = listed.agents.find((agent) => agent.id === "waiter")?.running;
     assert.equal(running?.working, false);
-    assert.equal(running?.job, null);
+    assert.deepEqual(Object.keys(running ?? {}).sort(), ["waiting_on", "working"]);
     assert.deepEqual(running?.waiting_on, { targets: ["task/browser/1"], since: since.toISOString(), wakes_by: "2026-10-29T15:00:00.000Z" });
   } finally {
     await app.close();
   }
-});
-
-test("the yield reminder fires for an agent's unanswered job with nothing pending, and not for Ankur's or when something would wake the agent", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  await insertAgent(handle.db, { id: "asked", systemPrompt: "is asked" });
-  await insertAgent(handle.db, { id: "asker", systemPrompt: "asks" });
-  await insertAgent(handle.db, { id: "asked-by-ankur", systemPrompt: "is asked by Ankur" });
-  const { runtime, nas } = harness();
-  const { job, ctx } = await inAgentJob(runtime, "asked", "asker");
-  const deps = { db: handle.db, nas };
-
-  const ankurs = await inJob(runtime, "asked-by-ankur");
-  assert.notEqual(ankurs.job.answerBy, null);
-  assert.equal(await yieldReminder(deps, "asked-by-ankur", ankurs.job.id), null, "answer-by is Ankur's backstop, so no reminder");
-
-  const reminder = await yieldReminder(deps, "asked", job.id);
-  assert.match(reminder ?? "", /^\[continue\] asker asked "when is my exam\?" at \d{4}-\d\d-\d\dT.* and nothing you started will wake you\. Answer now, or start what will\.$/);
-  assert.equal(await yieldReminder(deps, "asked", null), null, "no job, no reminder");
-
-  await executeTool(ctx, call("s1", "steer_browser", { message: "look it up" }));
-  assert.equal(await yieldReminder(deps, "asked", job.id), null, "a working task wakes it");
-  nas.tasks.set("task/browser/1", { ...nas.tasks.get("task/browser/1")!, status: "idle" });
-  assert.notEqual(await yieldReminder(deps, "asked", job.id), null, "an idle task does not");
-
-  await handle.db.insert(watches).values({ agentId: "asked", targets: [], dueAt: new Date(Date.now() + 60_000) });
-  assert.equal(await yieldReminder(deps, "asked", job.id), null, "a watch wakes it");
-  await handle.db.delete(watches);
-
-  await handle.db.insert(pendingAsync).values({ id: "p1", agentId: "asked", toolName: "control_device" });
-  assert.equal(await yieldReminder(deps, "asked", job.id), null, "a background call wakes it");
-  await handle.db.delete(pendingAsync);
-
-  await handle.db.insert(reminders).values({ id: "00000000-0000-4000-8000-0000000000e3", agentId: "asked", note: "a standing duty", nextRunAt: new Date(Date.now() + 3_600_000) });
-  assert.notEqual(await yieldReminder(deps, "asked", job.id), null, "a fresh-job reminder does not wake this job");
-  await handle.db.insert(reminders).values({ id: "00000000-0000-4000-8000-0000000000e2", agentId: "asked", jobId: job.id, note: "later", nextRunAt: new Date(Date.now() + 3_600_000) });
-  assert.equal(await yieldReminder(deps, "asked", job.id), null, "a reminder of its own on this job wakes it");
-  await handle.db.delete(reminders);
-
-  nas.listTasks = async () => {
-    throw new Error("nas is down");
-  };
-  await assert.rejects(() => yieldReminder(deps, "asked", job.id), /nas is down/, "a Nas that cannot be read is an error, not a guess");
-
-  await deliverAgentMessage(quiet(runtime), { fromAgentId: "asked", toAgentId: "asker", content: "Thursday.", jobId: job.id, status: "done" });
-  assert.equal(await yieldReminder(deps, "asked", job.id), null, "answered");
-});
-
-test("the agent yields once more after the reminder, and a second yield stands", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  await insertAgent(handle.db, { id: "asked", systemPrompt: "is asked" });
-  await insertAgent(handle.db, { id: "asker", systemPrompt: "asks" });
-  const requests: DwarChatRequest[] = [];
-  const { runtime, dwar } = harness({
-    agent: (request) => {
-      requests.push(request);
-      return toolUse("yield", {}, `y${requests.length}`);
-    },
-  });
-  const { job } = await inAgentJob(runtime, "asked", "asker");
-
-  runtime.enqueue("asked", "message from asker", { kind: "message", ref: null, openedByMessageId: null, jobId: job.id, jobIsNew: true });
-  await runtime.waitUntilIdle();
-
-  assert.equal(dwar.agentCalls.length, 2);
-  assert.match(JSON.stringify(dwar.agentCalls[1]!.messages), /nothing you started will wake you/);
-  const logs = await handle.db.select().from(agentLogs).where(eq(agentLogs.agentId, "asked"));
-  assert.ok(logs.length > 0);
 });

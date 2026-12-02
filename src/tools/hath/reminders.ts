@@ -10,7 +10,6 @@ import { z } from "zod";
 import { agentIdSchema } from "../../agent-id.js";
 import { reminders, type ReminderRow } from "../../db/schema.js";
 import { clip, localTime, recordActivity } from "../../runtime/activity.js";
-import { jobById } from "../../runtime/jobs.js";
 import {
   cadenceLabel,
   inWords,
@@ -46,7 +45,6 @@ const setInput = z
     at: z.string().optional(),
     every: everyInput.optional(),
     title: z.string().trim().min(1, "title is empty: leave it out or name the reminder").max(120, "title is at most 120 characters").optional(),
-    job: z.enum(["continue", "fresh"]).optional(),
   })
   .strict();
 
@@ -86,16 +84,14 @@ export function recurrenceOf(every: NonNullable<SetInput["every"]>): Recurrence 
   return { times, days, every_minutes: null, max_runs };
 }
 
-/** describe is a reminder as set_reminder returns it: what it is, when it runs next, which job it wakes. */
-async function describe(ctx: ToolContext, row: ReminderRow, now: Date): Promise<Record<string, unknown>> {
-  const job = row.jobId === null ? null : await jobById(ctx.db, row.jobId);
+/** describe is a reminder as set_reminder returns it: what it is and when it runs next. */
+function describe(row: ReminderRow, now: Date): Record<string, unknown> {
   return {
     id: row.id,
     title: row.title,
     cadence: cadenceLabel(row.recurrence, row.runs),
     next_run: row.active ? `${localTime(row.nextRunAt)} (${inWords(row.nextRunAt, now)})` : "ended",
     next_run_at: localIso(row.nextRunAt),
-    job: job === null ? (row.recurrence === null ? "opens a fresh job" : "opens a fresh job each run") : `continues job #${job.openedSeq}`,
   };
 }
 
@@ -134,20 +130,6 @@ async function saveReminder(ctx: ToolContext, agentId: string, parsed: SetInput)
     next = nextRunAfter(recurrence, now, now);
   }
 
-  let jobId: string | null;
-  if (parsed.job === "continue") {
-    if (ctx.jobId === null) {
-      throw new ReminderError("no_job", 'job "continue" needs a job, and you are in none; leave job out and it opens a fresh job');
-    }
-    jobId = ctx.jobId;
-  } else if (parsed.job === "fresh") {
-    jobId = null;
-  } else if (existing !== undefined) {
-    jobId = existing.jobId;
-  } else {
-    jobId = recurrence === null ? ctx.jobId : null;
-  }
-
   const note = parsed.note ?? existing?.note;
   if (note === undefined) {
     throw new ReminderError("missing_note", "note is needed for a new reminder: write what to do when it comes back, for yourself");
@@ -169,11 +151,11 @@ async function saveReminder(ctx: ToolContext, agentId: string, parsed: SetInput)
   let row: ReminderRow | undefined;
   try {
     if (existing === undefined) {
-      [row] = await ctx.db.insert(reminders).values({ id: randomUUID(), agentId, title, note, recurrence, jobId, nextRunAt: next, active: true }).returning();
+      [row] = await ctx.db.insert(reminders).values({ id: randomUUID(), agentId, title, note, recurrence, nextRunAt: next, active: true }).returning();
     } else {
       [row] = await ctx.db
         .update(reminders)
-        .set({ note, recurrence, jobId, nextRunAt: next, active: true, ...(parsed.every !== undefined || revived ? { runs: 0 } : {}) })
+        .set({ note, recurrence, nextRunAt: next, active: true, ...(parsed.every !== undefined || revived ? { runs: 0 } : {}) })
         .where(eq(reminders.id, existing.id))
         .returning();
     }
@@ -188,13 +170,12 @@ async function saveReminder(ctx: ToolContext, agentId: string, parsed: SetInput)
   }
   await recordActivity(ctx.db, {
     agentId,
-    jobId: ctx.jobId,
     kind: "reminder",
     subject: row.title ?? clip(row.note, SUBJECT_CHARS),
     digest: `${existing === undefined ? "set" : "changed"}: ${cadenceLabel(row.recurrence, row.runs)}, next ${localTime(row.nextRunAt)}`,
   });
   ctx.events.emit({ type: "schedules_changed", at: new Date().toISOString() });
-  return ok({ ...(await describe(ctx, row, now)), changed: existing !== undefined });
+  return ok({ ...describe(row, now), changed: existing !== undefined });
 }
 
 const WEEKDAY_LIST = WEEKDAYS.join(", ");
@@ -203,13 +184,12 @@ const WEEKDAY_LIST = WEEKDAYS.join(", ");
 export const setReminder = defineTool({
   name: "set_reminder",
   description: [
-    "Wake yourself later, once (in 10 minutes, at 6 PM, Friday at 9) or on a cadence (every weekday at 8, at three set times a day, every 20 minutes for three runs). When it fires you wake with the note you left, written for yourself: what to read, what to do, what done looks like.",
+    "Start yourself later, once (in 10 minutes, at 6 PM, Friday at 9) or on a cadence (every weekday at 8, at three set times a day, every 20 minutes for three runs). When it fires, the note you left reaches you as a message headed with the reminder's title: write it for yourself, what to read, what to do, what done looks like.",
     "When: in (a delay) or at (a time) for once; every for a cadence. Local times are the box's zone and keep their wall time across daylight saving. A run missed while the box was down fires once.",
-    "Job: a one-shot set inside a job continues that job when it fires (a stopped job's reminder is dropped); a cadence, or a one-shot set outside any job, opens a fresh job of your own each run, and the previous run's job closes. job overrides either.",
     "title is your handle, unique among yours: the same title changes that reminder (only what you give changes, so in or at alone moves its next run) or sets a cancelled one again. Title anything recurring or that you may move.",
     "One duty at several times a day is one reminder with several times. Space follow-ups with in (20m, 40m, 60m) or every {interval, max_runs}. Give a cadence its own minute rather than one other agents' checks share (7:00 PM). When a run finds nothing new, say so in a line and end.",
-    'Examples: {"in": "10m", "note": …}; later again, right after one fired: {"in": "5m", "note": …}; {"at": "18:00", "note": …}; {"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": …}; {"title": "Reddit sprint", "every": {"at": ["09:20", "13:10", "19:40"]}, "note": …}; {"title": "Verification mail", "every": {"interval": "20m", "max_runs": 3}, "job": "continue", "note": …}; move a run: {"title": "Email triage", "in": "30m"}.',
-    "Returns { id, title, cadence, next_run (local words), next_run_at (ISO), job, changed }. list_reminders shows yours; cancel_reminder ends one.",
+    'Examples: {"in": "10m", "note": …}; later again, right after one fired: {"in": "5m", "note": …}; {"at": "18:00", "note": …}; {"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": …}; {"title": "Reddit sprint", "every": {"at": ["09:20", "13:10", "19:40"]}, "note": …}; {"title": "Verification mail", "every": {"interval": "20m", "max_runs": 3}, "note": …}; move a run: {"title": "Email triage", "in": "30m"}.',
+    "Returns { id, title, cadence, next_run (local words), next_run_at (ISO), changed }. list_reminders shows yours; cancel_reminder ends one.",
   ].join(" "),
   input: setInput,
   inputSchema: {
@@ -234,11 +214,6 @@ export const setReminder = defineTool({
         },
       },
       title: { type: "string", description: "Your handle for it, unique among yours; the same title changes that reminder" },
-      job: {
-        type: "string",
-        enum: ["continue", "fresh"],
-        description: "continue: each firing comes back in the job you are in now. fresh: each firing opens a new job of your own. Default: continue for a one-shot set in a job, fresh otherwise",
-      },
     },
   },
   async handler(ctx, parsed) {
@@ -254,7 +229,7 @@ export const setReminder = defineTool({
 export const listReminders = defineTool({
   name: "list_reminders",
   description:
-    "List the reminders of an agent, soonest first: id, title, note, cadence (once, or how it repeats), next run, the job it continues or fresh, runs so far and the last run. Yours by default; pass agent_id to read another agent's (each agent sets and cancels its own). include_ended adds cadences that ended or were cancelled. Returns { agent_id, now, reminders }.",
+    "List the reminders of an agent, soonest first: id, title, note, cadence (once, or how it repeats), next run, runs so far and the last run. Yours by default; pass agent_id to read another agent's (each agent sets and cancels its own). include_ended adds cadences that ended or were cancelled. Returns { agent_id, now, reminders }.",
   input: z.object({ agent_id: agentIdSchema.optional(), include_ended: z.boolean().optional() }).strict(),
   inputSchema: {
     type: "object",
@@ -276,9 +251,7 @@ export const listReminders = defineTool({
       .from(reminders)
       .where(parsed.include_ended === true ? eq(reminders.agentId, agentId) : and(eq(reminders.agentId, agentId), eq(reminders.active, true)))
       .orderBy(asc(reminders.nextRunAt));
-    const listed = await Promise.all(
-      rows.map(async (row) => ({ ...(await describe(ctx, row, now)), note: row.note, runs: row.runs, last_run: row.lastRunAt === null ? null : localTime(row.lastRunAt) })),
-    );
+    const listed = rows.map((row) => ({ ...describe(row, now), note: row.note, runs: row.runs, last_run: row.lastRunAt === null ? null : localTime(row.lastRunAt) }));
     return ok({ agent_id: agentId, now: localTime(now), reminders: listed });
   },
 });
@@ -320,7 +293,7 @@ async function cancelReminders(ctx: ToolContext, agentId: string, parsed: z.infe
     } else {
       await ctx.db.update(reminders).set({ active: false }).where(eq(reminders.id, row.id));
     }
-    await recordActivity(ctx.db, { agentId, jobId: ctx.jobId, kind: "reminder", subject: row.title ?? clip(row.note, SUBJECT_CHARS), digest: "cancelled" });
+    await recordActivity(ctx.db, { agentId, kind: "reminder", subject: row.title ?? clip(row.note, SUBJECT_CHARS), digest: "cancelled" });
   }
   ctx.events.emit({ type: "schedules_changed", at: new Date().toISOString() });
   return ok({ cancelled: rows.map((row) => ({ id: row.id, title: row.title, cadence: cadenceLabel(row.recurrence, row.runs) })) });

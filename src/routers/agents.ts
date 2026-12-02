@@ -3,7 +3,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { listHumanMessages, markThreadRead } from "../db/messages.js";
-import { listWakes, loadWakeEntries, loadWakeRecords, requireWake } from "../db/wakes.js";
+import { listRuns, loadRunEntries, loadRunRecords, requireRun } from "../db/runs.js";
 import { agentLogs, agents, watches } from "../db/schema.js";
 import type { AgentRow, WatchRow } from "../db/schema.js";
 import type { HelperTask } from "../nas/client.js";
@@ -12,11 +12,9 @@ import { HathError } from "../errors.js";
 import { AGENT_ICON_CATALOGUE_VERSION, AGENT_ICONS } from "../agent-icon.js";
 import { toAgentRecord, toLogRecord } from "../serialize.js";
 import type { Db } from "../db/client.js";
-import { jobById } from "../runtime/jobs.js";
-import { jobLedger } from "../runtime/ledger.js";
 import { toAgentSession } from "../runtime/sessions.js";
-import { presenceOf, standingsOf } from "../runtime/presence.js";
-import type { AgentRecord, PresenceStanding } from "../types/domain.js";
+import { presenceOf } from "../runtime/presence.js";
+import type { AgentRecord } from "../types/domain.js";
 import {
   agentMessagesQuery,
   idParam,
@@ -26,31 +24,22 @@ import {
   sessionLogQuery,
   sessionParam,
   threadReadBody,
-  wakeParam,
-  wakesQuery,
+  runParam,
+  runsQuery,
 } from "./schemas.js";
 
-/** What a response shows beyond the stored rows: Nas's tasks, every agent's watch, and what each agent's thread leaves open. */
-type Live = { db: Db; tasks: HelperTask[]; watches: Map<string, WatchRow>; standings: Map<string, PresenceStanding> };
+/** What a response shows beyond the stored rows: Nas's tasks and every agent's watch. */
+type Live = { db: Db; tasks: HelperTask[]; watches: Map<string, WatchRow> };
 
 async function loadLive(app: FastifyInstance): Promise<Live> {
-  const [tasks, watchRows, standings] = await Promise.all([
-    app.runtime.sessions.snapshot(),
-    app.db.select().from(watches),
-    standingsOf(app.db, null),
-  ]);
-  return { db: app.db, tasks, watches: new Map(watchRows.map((row) => [row.agentId, row])), standings };
+  const [tasks, watchRows] = await Promise.all([app.runtime.sessions.snapshot(), app.db.select().from(watches)]);
+  return { db: app.db, tasks, watches: new Map(watchRows.map((row) => [row.agentId, row])) };
 }
 
-/**
- * Attach whether the agent is running, what it waits on, the job its current wake is on (null
- * when it has none), the agent's Nas tasks, and its presence (see runtime/presence.ts) for API responses.
- */
-async function withLive(row: AgentRow, runtime: FastifyInstance["runtime"], live: Live): Promise<AgentRecord> {
+/** Attach whether the agent is running, what it waits on, the agent's Nas tasks, and its presence (see runtime/presence.ts) for API responses. */
+function withLive(row: AgentRow, runtime: FastifyInstance["runtime"], live: Live): AgentRecord {
   const watch = live.watches.get(row.id);
-  const jobId = runtime.wakeJobOf(row.id);
-  const working = runtime.locks.isHeld(row.id);
-  const job = jobId === null ? null : await jobLedger(live.db, await jobById(live.db, jobId));
+  const working = runtime.runOf(row.id) !== null;
   return {
     ...toAgentRecord(row),
     running: {
@@ -59,16 +48,13 @@ async function withLive(row: AgentRow, runtime: FastifyInstance["runtime"], live
         watch === undefined
           ? null
           : { targets: watch.targets, since: watch.since.toISOString(), wakes_by: watch.dueAt.toISOString() },
-      job,
     },
     sessions: runtime.sessions.forAgent(live.tasks, row.id),
     presence: presenceOf({
       working,
       run: runtime.presence.run(row.id),
-      job,
       watch,
       tasks: live.tasks,
-      standing: live.standings.get(row.id) ?? null,
     }),
   };
 }
@@ -80,8 +66,8 @@ async function agentDetail(app: FastifyInstance, agentRow: AgentRow) {
     .from(agents)
     .where(eq(agents.parentAgentId, agentRow.id));
   return {
-    ...(await withLive(agentRow, app.runtime, live)),
-    children: await Promise.all(childRows.map((row) => withLive(row, app.runtime, live))),
+    ...withLive(agentRow, app.runtime, live),
+    children: childRows.map((row) => withLive(row, app.runtime, live)),
   };
 }
 
@@ -93,7 +79,7 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
     const rows = await app.db.select().from(agents);
     const live = await loadLive(app);
     return {
-      agents: await Promise.all(rows.map((row) => withLive(row, app.runtime, live))),
+      agents: rows.map((row) => withLive(row, app.runtime, live)),
     };
   });
 
@@ -160,11 +146,11 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
     return { log: toLogRecord(row) };
   });
 
-  app.get("/agents/:id/wakes", async (request) => {
+  app.get("/agents/:id/runs", async (request) => {
     const { id } = parse(idParam, request.params);
     await requireAgent(app.db, id);
-    const query = parse(wakesQuery, request.query);
-    const rows = await listWakes(app.db, id, {
+    const query = parse(runsQuery, request.query);
+    const rows = await listRuns(app.db, id, {
       limit: query.limit + 1,
       ...(query.before_started_at !== undefined && query.before_id !== undefined
         ? { before: { startedAt: new Date(query.before_started_at), id: query.before_id } }
@@ -173,7 +159,7 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
     const page = rows.slice(0, query.limit);
     const last = page.at(-1);
     return {
-      wakes: await loadWakeRecords(app.db, id, page),
+      runs: await loadRunRecords(app.db, id, page),
       next_before:
         rows.length > query.limit && last !== undefined
           ? { started_at: last.startedAt.toISOString(), id: last.id }
@@ -181,12 +167,12 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.get("/agents/:id/wakes/:wake_id", async (request) => {
-    const { id, wake_id } = parse(wakeParam, request.params);
+  app.get("/agents/:id/runs/:run_id", async (request) => {
+    const { id, run_id } = parse(runParam, request.params);
     await requireAgent(app.db, id);
-    const wake = await requireWake(app.db, id, wake_id);
-    const [record] = await loadWakeRecords(app.db, id, [wake]);
-    return { wake: record, entries: await loadWakeEntries(app.db, wake), in_flight: wake.endedAt === null ? app.runtime.thoughts.inFlight(id, wake.id) : null };
+    const run = await requireRun(app.db, id, run_id);
+    const [record] = await loadRunRecords(app.db, id, [run]);
+    return { run: record, entries: await loadRunEntries(app.db, run), in_flight: run.endedAt === null ? app.runtime.thoughts.inFlight(id, run.id) : null };
   });
 
   app.post("/agents/:id/stop", async (request) => {
@@ -194,7 +180,8 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
     await requireAgent(app.db, id);
     const stopped = await app.runtime.stop(id, "ankur");
     app.runtime.events.emit({ type: "sessions_changed", at: new Date().toISOString() });
-    return { agent_id: id, ...stopped };
+    app.runtime.presenceFeed.touch(id);
+    return stopped;
   });
 
   app.post("/agents/:id/sessions/:task_id/halt", async (request) => {

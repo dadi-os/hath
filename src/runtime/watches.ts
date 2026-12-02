@@ -1,5 +1,5 @@
 /**
- * What an agent is waiting on: its job's pending items, recorded when a run ends with any
+ * What an agent is waiting on: its pending items, recorded when a run ends with any
  * (see loop.ts). A watch is a row, so a restart keeps it: the scheduler's tick wakes the agent
  * with facts when one falls due, and the awaited result or message wakes it on its own
  * (deliver.ts takes the watch then). A watch is dropped when the agent next runs, since an
@@ -40,24 +40,21 @@ export async function takeWatch(db: Db, agentId: string, target: string): Promis
   return taken.length > 0;
 }
 
-/** recordPendingWatch records a watch on job `jobId`'s pending items for `minutes` when it has any. */
-export async function recordPendingWatch(db: Db, nas: NasClient, agentId: string, jobId: string | null, minutes: number): Promise<void> {
-  if (jobId === null) {
-    return;
-  }
-  const targets = pendingTargets(await pendingItems(db, nas, jobId));
+/** recordPendingWatch records a watch on the agent's pending items for `minutes` when it has any. */
+export async function recordPendingWatch(db: Db, nas: NasClient, agentId: string, minutes: number): Promise<void> {
+  const targets = pendingTargets(await pendingItems(db, nas, agentId));
   if (targets.length > 0) {
-    await recordWatch(db, agentId, jobId, targets, minutes);
+    await recordWatch(db, agentId, targets, minutes);
   }
 }
 
-/** recordWatch records that `agentId` waits on `targets` for `minutes` in job `jobId` (null for none), replacing any wait it had, and returns when it falls due. */
-export async function recordWatch(db: Db, agentId: string, jobId: string | null, targets: string[], minutes: number): Promise<Date> {
+/** recordWatch records that `agentId` waits on `targets` for `minutes`, replacing any wait it had, and returns when it falls due. */
+export async function recordWatch(db: Db, agentId: string, targets: string[], minutes: number): Promise<Date> {
   const dueAt = new Date(Date.now() + minutes * 60_000);
   await db
     .insert(watches)
-    .values({ agentId, targets, dueAt, jobId })
-    .onConflictDoUpdate({ target: watches.agentId, set: { targets, since: new Date(), dueAt, jobId } });
+    .values({ agentId, targets, dueAt })
+    .onConflictDoUpdate({ target: watches.agentId, set: { targets, since: new Date(), dueAt } });
   return dueAt;
 }
 
@@ -71,18 +68,18 @@ export async function resetWaitChecks(db: Db, agentId: string): Promise<void> {
  * empty check-ins the agent has had in a row (see wait-backoff.ts), and logs the decision. With
  * the schedule spent it records nothing.
  */
-export async function armImplicitWait(deps: { db: Db; nas: NasClient; log: RuntimeLog }, agentId: string, jobId: string | null, schedule: readonly number[]): Promise<void> {
+export async function armImplicitWait(deps: { db: Db; nas: NasClient; log: RuntimeLog }, agentId: string, schedule: readonly number[]): Promise<void> {
   const [row] = await deps.db.select({ checks: agents.emptyWaitChecks }).from(agents).where(eq(agents.id, agentId));
   const checks = row?.checks ?? 0;
   const minutes = nextWaitMinutes(schedule, checks);
   if (minutes === null) {
-    if (jobId !== null && pendingTargets(await pendingItems(deps.db, deps.nas, jobId)).length > 0) {
-      deps.log.info({ code: "wait_not_armed", agent_id: agentId, job_id: jobId, empty_check_ins: checks }, "wait not armed: the empty check-ins are spent");
+    if (pendingTargets(await pendingItems(deps.db, deps.nas, agentId)).length > 0) {
+      deps.log.info({ code: "wait_not_armed", agent_id: agentId, empty_check_ins: checks }, "wait not armed: the empty check-ins are spent");
     }
     return;
   }
-  await recordPendingWatch(deps.db, deps.nas, agentId, jobId, minutes);
-  deps.log.info({ code: "wait_armed", agent_id: agentId, job_id: jobId, empty_check_ins: checks, delay_minutes: minutes }, "wait armed");
+  await recordPendingWatch(deps.db, deps.nas, agentId, minutes);
+  deps.log.info({ code: "wait_armed", agent_id: agentId, empty_check_ins: checks, delay_minutes: minutes }, "wait armed");
 }
 
 /** What the facts of a due watch need: the database, Nas for task state, a way to wake the agent, the backoff schedule and the log. */
@@ -112,14 +109,12 @@ export async function checkDueWatches(deps: WatchDeps, now = new Date()): Promis
     const check = bumped?.checks ?? 1;
     const next = nextWaitMinutes(deps.backoff, check);
     deps.log.info(
-      { code: "wait_timeout", agent_id: watch.agentId, job_id: watch.jobId, check_in: check, check_in_limit: deps.backoff.length, next_delay_minutes: next },
+      { code: "wait_timeout", agent_id: watch.agentId, check_in: check, check_in_limit: deps.backoff.length, next_delay_minutes: next },
       "wait timed out with nothing new",
     );
     await rewake(deps.deliver, watch.agentId, {
       content: timeoutNotice({ waited, facts, check, limit: deps.backoff.length, next }),
       notice: "wait",
-      wokenBy: "wait timeout",
-      jobId: watch.jobId,
     });
   }
 }

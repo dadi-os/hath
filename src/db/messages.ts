@@ -2,62 +2,12 @@
 
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
-import type { MessageKind, MessageStatus } from "../types/domain.js";
+import type { MessageKind } from "../types/domain.js";
 import { HathError } from "../errors.js";
 import type { Db } from "./client.js";
-import { agents, messages, threadReads, wakes, type MessageRow } from "./schema.js";
+import { agents, messages, threadReads, type MessageRow } from "./schema.js";
 import type { TranscriptEntry, TranscriptStore } from "../runtime/transcript.js";
 
-
-/**
- * currentRequester returns who an agent is working for right now: of everyone
- * who opened a line to it (messaged it before it ever messaged them), the one
- * who wrote to it most recently, with null for Ankur. Agents it brought in
- * itself, such as a worker reporting back, are downstream and never count, and
- * hath's notices are skipped in both directions. A scheduled message that opened its
- * recipient's wake is a trigger, not a request, so it makes no one a requester, as it opens
- * no job (see jobs.ts recordDelivery); one that joined a wake already running is not
- * recorded as a trigger and still counts. An agent no one has opened a line to
- * answers to its parent. Throws when the agent does not exist.
- */
-export async function currentRequester(db: Db, agentId: string): Promise<string | null> {
-  const rows = await db.execute<{ sender: string | null }>(sql`
-    with inbound as (
-      select from_agent_id as sender, min(seq) as first_in, max(seq) as last_in
-      from ${messages}
-      where to_agent_id = ${agentId}
-        and from_agent_id is distinct from ${agentId}
-        and kind = 'message'
-        and id not in (
-          select opened_by_message_id from ${wakes}
-          where reason_kind = 'schedule' and opened_by_message_id is not null
-        )
-      group by from_agent_id
-    ),
-    outbound as (
-      select to_agent_id as recipient, min(seq) as first_out
-      from ${messages}
-      where from_agent_id = ${agentId}
-        and kind = 'message'
-      group by to_agent_id
-    )
-    select i.sender
-    from inbound i
-    left join outbound o on o.recipient is not distinct from i.sender
-    where o.first_out is null or i.first_in < o.first_out
-    order by i.last_in desc
-    limit 1
-  `);
-  const [row] = rows;
-  if (row) {
-    return row.sender;
-  }
-  const [agent] = await db.select({ parentAgentId: agents.parentAgentId }).from(agents).where(eq(agents.id, agentId));
-  if (!agent) {
-    throw new Error(`agent ${agentId} not found`);
-  }
-  return agent.parentAgentId;
-}
 
 /** Insert one durable message; return it as a transcript entry (stable seq). */
 export async function insertMessage(
@@ -66,14 +16,12 @@ export async function insertMessage(
     fromAgentId: string | null;
     toAgentId: string | null;
     content: string;
-    /** The job status an agent's report carries; absent on every other message. */
-    status?: MessageStatus;
-    /** notice for hath's word that an agent's work stopped; message when left out. */
+    /** `notice` for hath's word, `reminder` for a reminder firing; message when left out. */
     kind?: MessageKind;
-    /** The job the message belongs to, when known before it is written (see runtime/job-of.ts). */
-    jobId?: string;
-    /** `hath` for a message hath sends for the agent. */
-    sentBy?: "hath";
+    /** The reminder's title, on a `reminder` message that has one. */
+    reminderTitle?: string | null;
+    /** The run it belongs to when known as it is written: on a message to Ankur, the sender's run. */
+    runId?: string | null;
   },
 ): Promise<TranscriptEntry> {
   const [row] = await db
@@ -83,10 +31,9 @@ export async function insertMessage(
       fromAgentId: args.fromAgentId,
       toAgentId: args.toAgentId,
       content: args.content,
-      status: args.status ?? null,
       kind: args.kind ?? "message",
-      jobId: args.jobId ?? null,
-      sentBy: args.sentBy ?? null,
+      reminderTitle: args.reminderTitle ?? null,
+      runId: args.runId ?? null,
     })
     .returning();
   if (!row) {
@@ -97,20 +44,15 @@ export async function insertMessage(
 
 /**
  * Store what Ankur said to the router as a `utterance` message (from and to null). It is
- * kept apart from every conversation: never in the transcript, a thread, or a job.
+ * kept apart from every conversation: never in the transcript or a thread.
  */
 export async function insertUtterance(db: Db, content: string): Promise<void> {
   await db.insert(messages).values({ id: randomUUID(), fromAgentId: null, toAgentId: null, content, kind: "utterance" });
 }
 
-/** Record the job message `id` belongs to. */
-export async function stampMessageJob(db: Db, id: string, jobId: string): Promise<void> {
-  await db.update(messages).set({ jobId }).where(eq(messages.id, id));
-}
-
-/** Record the recipient wake message `id` opened or joined. */
-export async function stampMessageWake(db: Db, id: string, wakeId: string): Promise<void> {
-  await db.update(messages).set({ wakeId }).where(eq(messages.id, id));
+/** Record the recipient's run message `id` opened or joined. */
+export async function stampMessageRun(db: Db, id: string, runId: string): Promise<void> {
+  await db.update(messages).set({ runId }).where(eq(messages.id, id));
 }
 
 /** Map a DB message row into a transcript entry. */
@@ -121,10 +63,8 @@ export function messageToTranscriptEntry(row: MessageRow): TranscriptEntry {
     fromAgentId: row.fromAgentId,
     toAgentId: row.toAgentId,
     content: row.content,
-    status: row.status,
     kind: row.kind,
-    ...(row.sentBy !== null ? { sentBy: row.sentBy } : {}),
-    jobId: row.jobId,
+    reminderTitle: row.reminderTitle,
     createdAt: row.createdAt,
   };
 }
@@ -137,7 +77,6 @@ export async function hydrateTranscript(db: Db, transcript: TranscriptStore): Pr
   for (const row of rows) {
     transcript.ingest(messageToTranscriptEntry(row));
   }
-  transcript.markHydrated();
   return rows.length;
 }
 
@@ -268,7 +207,7 @@ export type HumanMessageRecord = {
   from_agent_id: string | null;
   to_agent_id: string | null;
   content: string;
-  /** notice: hath's word that the agent's work stopped, shown as a system line, never as its message. */
+  /** notice: hath's word, shown as a system line, never as the agent's message. */
   kind: MessageKind;
   created_at: string;
 };

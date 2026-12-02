@@ -59,7 +59,7 @@ function harness() {
 }
 
 const notices = (runtime: ReturnType<typeof harness>["runtime"]) =>
-  runtime.transcript.transcriptFor("reporter").filter((row) => row.kind === "notice");
+  runtime.transcript.inboundAfter("reporter", 0).filter((row) => row.kind === "notice");
 
 test("a helper report reaches the owning agent as a notice and wakes it, even though it was idle", async () => {
   await resetRuntime(handle.sql, handle.db, config);

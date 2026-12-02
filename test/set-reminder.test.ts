@@ -6,7 +6,7 @@ import { reminders } from "../src/db/schema.js";
 import { executeTool } from "../src/runtime/tools.js";
 import { setReminder } from "../src/tools/hath/reminders.js";
 import { insertAgent, openTestDb, resetRuntime, testConfig } from "./helpers.js";
-import { openedJob, toolCall, yieldingRuntime } from "./reminder-helpers.js";
+import { busyAgent, toolCall, yieldingRuntime } from "./reminder-helpers.js";
 
 const config = testConfig();
 const handle = await openTestDb();
@@ -19,20 +19,18 @@ after(async () => {
   await handle.close();
 });
 
-test("set_reminder needs one parameter for 'in 10 minutes', and continues the job it was set in", async () => {
+test("set_reminder needs one parameter for 'in 10 minutes'", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
   const runtime = yieldingRuntime(handle.db, config);
-  const { job, ctx } = await openedJob(runtime, handle.db, agentId);
+  const { ctx } = await busyAgent(runtime, agentId);
 
   const set = await executeTool(ctx, toolCall("set_reminder", { in: "10m", note: "check the reply" }));
   assert.equal(set.isError, false, set.content);
   const result = JSON.parse(set.content);
   assert.equal(result.cadence, "once");
-  assert.equal(result.job, `continues job #${job.openedSeq}`);
   assert.match(result.next_run, /\(in 10m\)$/);
   const [row] = await handle.db.select().from(reminders).where(eq(reminders.agentId, agentId));
-  assert.equal(row?.jobId, job.id);
   assert.ok(Math.abs(row!.nextRunAt.getTime() - (Date.now() + 600_000)) < 5_000);
   await runtime.waitUntilIdle();
 });
@@ -53,7 +51,7 @@ test("set_reminder refuses what it cannot read with a stable code, and the error
   await refused({ at: "6pm", note: "x" }, /is not a time: write "HH:MM"/, "invalid_when");
   await refused({ at: "2020-01-01T00:00:00Z", note: "x" }, /has already passed/, "time_passed");
   await refused({ every: { days: "weekdays" }, note: "x" }, /every needs at/, "invalid_cadence");
-  await refused({ in: "10m", note: "x", job: "continue" }, /job "continue" needs a job/, "no_job");
+  await refused({ in: "10m", note: "x", job: "continue" }, /Unrecognized key/);
   await refused({ in: "10m", note: "x", action: "list" }, /Unrecognized key/);
   await refused({ in: "10m", note: "x", id: "00000000-0000-4000-8000-000000000999" }, /Unrecognized key/);
   assert.equal((await handle.db.select().from(reminders)).length, 0);
@@ -66,11 +64,11 @@ test("the same title changes a reminder: its cadence, or with in or at alone onl
   const ctx = runtime.toolContext(agentId);
 
   const lone = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { at: "23:59", note: "night check" }))).content);
-  assert.equal(lone.job, "opens a fresh job", "a one-shot set outside any job opens a fresh one");
+  assert.equal(lone.cadence, "once");
 
   const triage = await executeTool(ctx, toolCall("set_reminder", { title: "Email triage", every: { days: "weekdays", at: "08:00" }, note: "Run email triage: read the inbox, file, flag." }));
   assert.equal(triage.isError, false, triage.content);
-  assert.deepEqual([JSON.parse(triage.content).cadence, JSON.parse(triage.content).job], ["weekdays 8:00 AM", "opens a fresh job each run"]);
+  assert.equal(JSON.parse(triage.content).cadence, "weekdays 8:00 AM");
   const changed = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { title: "Email triage", every: { days: "weekdays", at: "08:15" } }))).content);
   assert.equal(changed.changed, true);
   const rows = await handle.db.select().from(reminders).where(eq(reminders.title, "Email triage"));
@@ -102,8 +100,8 @@ test("a new reminder with the same note as an active one is refused and names it
   await runtime.waitUntilIdle();
 });
 
-test("set_reminder's schema is the agent's manual: when, note, title and job, and every's fields", () => {
+test("set_reminder's schema is the agent's manual: when, note and title, and every's fields", () => {
   const schema = setReminder.inputSchema as { properties: Record<string, { properties?: object }> };
-  assert.deepEqual(Object.keys(schema.properties).sort(), ["at", "every", "in", "job", "note", "title"]);
+  assert.deepEqual(Object.keys(schema.properties).sort(), ["at", "every", "in", "note", "title"]);
   assert.deepEqual(Object.keys(schema.properties.every!.properties!).sort(), ["at", "days", "interval", "max_runs"]);
 });

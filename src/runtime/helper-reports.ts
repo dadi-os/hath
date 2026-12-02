@@ -19,7 +19,6 @@ import type { HelperReport, NasClient } from "../nas/client.js";
 import { boxLink } from "./box-link.js";
 import type { DeliverDeps } from "./deliver.js";
 import { recordActivity, siteReadRow } from "./activity.js";
-import { jobOfTask } from "./job-of.js";
 import { rewake } from "./rewake.js";
 import { takeWatch } from "./watches.js";
 
@@ -134,15 +133,12 @@ export class HelperReports {
 
   private async deliver(db: Db, report: HelperReport): Promise<void> {
     const links = (report.detail === "" ? report.files : [report.detail, ...report.files]).map(boxLink);
-    const jobId = await jobOfTask(db, report.task);
     if (report.task.startsWith("task/browser/")) {
-      await recordActivity(db, { agentId: report.agent_id, jobId, ...siteReadRow(report) });
+      await recordActivity(db, { agentId: report.agent_id, ...siteReadRow(report) });
     }
     await rewake(this.deps.deliver, report.agent_id, {
-      jobId,
       content: [`${HEADLINES[report.state]}${stoppedBy(report)} (${report.task}):`, report.text, ...links].join("\n"),
       notice: "helper",
-      wokenBy: `helper result from ${report.task}`,
     });
     await takeWatch(db, report.agent_id, report.task);
     this.deps.deliver.events.emit({ type: "sessions_changed", at: new Date().toISOString() });

@@ -43,8 +43,8 @@ export const logsQuery = z
   })
   .strict();
 
-/** Path params for one of an agent's wakes. */
-export const wakeParam = z.object({ id: agentIdSchema, wake_id: z.string().uuid() }).strict();
+/** Path params for one of an agent's runs. */
+export const runParam = z.object({ id: agentIdSchema, run_id: z.string().uuid() }).strict();
 
 /** Path params for one of an agent's log rows. */
 export const logParam = z.object({ id: agentIdSchema, log_id: z.string().uuid() }).strict();
@@ -62,8 +62,8 @@ export const sessionLogQuery = z
   })
   .strict();
 
-/** Query of `GET /agents/:id/wakes`: a page size and the keyset cursor `(before_started_at, before_id)`, given together. */
-export const wakesQuery = z
+/** Query of `GET /agents/:id/runs`: a page size and the keyset cursor `(before_started_at, before_id)`, given together. */
+export const runsQuery = z
   .object({
     limit: z.coerce.number().int().positive().max(100).default(20),
     before_started_at: z.string().datetime({ offset: true }).optional(),

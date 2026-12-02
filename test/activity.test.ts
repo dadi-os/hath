@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activityBudgetChars, recallDigestRow, sendRow, siteReadRow, storeRow } from "../src/runtime/activity.js";
+import { recallDigestRow, sendRow, siteReadRow, storeRow } from "../src/runtime/activity.js";
 
 test("a store row names each created or changed node with its id and local close", () => {
   const closes = new Date(2026, 10, 14, 23, 59).toISOString();
@@ -51,8 +51,7 @@ test("a browser report is a site read of the hosts the helper navigated, ok only
   assert.equal(siteReadRow({ task: "task/browser/6", state: "done", text: "Checked gradescope.com", hosts: ["d2l.msu.edu"] }).subject, "d2l.msu.edu", "prose naming a host is not a read of it");
 });
 
-test("a send row is the recipient and the start of the message; the list budget is a share of the ceiling", () => {
+test("a send row is the recipient and the start of the message", () => {
   assert.deepEqual(sendRow(null, "Nothing is due tonight."), { kind: "send", subject: "ankur", digest: "Nothing is due tonight." });
   assert.equal(sendRow("cse-300-specialist", "x".repeat(300)).digest.length, 161);
-  assert.equal(activityBudgetChars(96_000, 0.05), Math.floor(96_000 * 0.05 * 2.3));
 });

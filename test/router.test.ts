@@ -98,7 +98,7 @@ test("POST /router spawns a root, sends as Ankur, and returns what it sent", asy
   assert.equal(agent?.parentAgentId, null);
   assert.equal(agent?.icon, "calendar");
 
-  const delivered = runtime.transcript.transcriptFor("escape-room-booking");
+  const delivered = runtime.transcript.inboundAfter("escape-room-booking", 0);
   assert.equal(delivered.length, 1);
   assert.equal(delivered[0]?.fromAgentId, null);
   assert.match(delivered[0]?.content ?? "", /book it/);

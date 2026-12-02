@@ -267,6 +267,13 @@
       "when": 1793649600000,
       "tag": "0037_wait_backoff",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1793736000000,
+      "tag": "0038_rolling_transcript",
+      "breakpoints": true
     }
   ]
 }

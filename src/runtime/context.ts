@@ -1,39 +1,21 @@
 import { formatISO } from "date-fns";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { agents, jobs } from "../db/schema.js";
+import { agentLogs, agents } from "../db/schema.js";
 import { HathError } from "../errors.js";
-import type { DwarChatRequest, DwarMessage } from "../types/domain.js";
+import type { DwarChatRequest, DwarMessage, DwarProvider, DwarResponseBlock, DwarToolResultBlock } from "../types/domain.js";
 import { directoryBlock } from "./directory.js";
-import type { TranscriptEntry, TranscriptStore } from "./transcript.js";
-import { DATA_CHARS_PER_TOKEN, PROSE_CHARS_PER_TOKEN, systemChars, type WakeTurn } from "./wake.js";
-import { OPEN_STATES } from "./jobs.js";
+import type { TranscriptStore } from "./transcript.js";
+import { messageText, messageTokens, type ContextWindow } from "./window.js";
 import { agentTools, routerTools } from "./tool-set.js";
-import { continuedTurns } from "./continuation.js";
 import { loadPrompt } from "../prompts.js";
 
 /** What the router knows of itself; an agent's first line is "You are `<id>`." (see composeSystem). */
 const ROUTER_IDENTITY =
   "You are the router: Ankur's translator into the org, not an agent. You share his identity (null), so every message you send arrives as his, and root agents are your direct children.";
 
-/**
- * An assembled request: its system and tools, the thread the agent reads, and the newest
- * thread seq it includes (0 when empty).
- */
-export type AssembledContext = Omit<DwarChatRequest, "tool_choice" | "messages"> & {
-  thread: DwarMessage[];
-  throughSeq: number;
-  /** The wake header (see header.ts), rendered when the wake begins. */
-  header?: string;
-  /** The steps the job's earlier wakes took, when the wake continues a job (see continuation.ts). */
-  continued?: WakeTurn[];
-  /**
-   * What arrived after the job's last step, folded into one turn, when the wake continues a
-   * job: it follows `continued`, so the arrival that woke the agent is the last thing it reads.
-   * `thread` then holds only what came before that step.
-   */
-  arrived?: DwarMessage;
-};
+/** What every call of a run is fitted around: its system and tools (see window.ts Fixed). */
+export type AssembledContext = Pick<DwarChatRequest, "system" | "tools">;
 
 /**
  * hath's system for an identity.
@@ -81,242 +63,89 @@ async function composeSystem(
   ];
 }
 
-/** How much of an agent's thread its window holds beside the messages of its open jobs. */
-export type ThreadWindow = {
-  /** The window holds the newest other messages up to about this many characters. */
-  chars: number;
-  /** The window's start moves in jumps of this many characters. */
-  stepChars: number;
-  /**
-   * The system, tools and window together stay under about this many tokens: an agent
-   * whose charter and tools weigh more gets a shorter window, so its first call never
-   * starts over the prompt ceiling.
-   */
-  budgetTokens: number;
-};
-
-/**
- * windowStart is the index of the first entry a window shows: the newest entries up to
- * about `window.chars` characters. Character offsets are measured from the start of the
- * thread and cut into buckets of `window.stepChars`; the window starts at the first entry of
- * the earliest bucket that keeps it under `window.chars`. Older entries never change, so the
- * start stays put while messages are appended and only jumps when the thread
- * outgrows the window by another step, which keeps the provider's cached
- * prefix byte-stable between jumps. The newest entry is always shown.
- */
-export function windowStart(sizes: number[], window: Pick<ThreadWindow, "chars" | "stepChars">): number {
-  const total = sizes.reduce((sum, size) => sum + size, 0);
-  if (total <= window.chars) {
-    return 0;
-  }
-  const cutAt = Math.ceil((total - window.chars) / window.stepChars) * window.stepChars;
-  let offset = 0;
-  for (let i = 0; i < sizes.length; i += 1) {
-    if (offset >= cutAt) {
-      return i;
-    }
-    offset += sizes[i]!;
-  }
-  return sizes.length - 1;
+/** An agent's system and tools, read fresh for each call: a charter or directory change shows on its next step. */
+export async function assembleContext(opts: { db: Db; agentId: string; serviceRoot: string }): Promise<AssembledContext> {
+  return { system: await composeSystem(opts.db, opts.serviceRoot, opts.agentId), tools: agentTools() };
 }
 
 /**
- * openJobEntries is the thread entries that belong to the agent's open jobs: those stamped with
- * an open job, and what an agent it asked in one of them wrote back after the ask (a reply is
- * stamped with the asker's own job, see job-of.ts).
+ * The router's system and tools. The router is ephemeral: it sees its system and one utterance
+ * (see routerUtterance), never an earlier run, a message sent as Ankur, or a reply to him. The
+ * org's current state reaches it only through the system and its tools.
  */
-function openJobEntries(thread: TranscriptEntry[], agentId: string, openJobIds: ReadonlySet<string>): Set<number> {
-  const members = new Set<number>();
-  const asked = new Set<string | null>();
-  for (const row of thread) {
-    const stamped = row.jobId !== null && openJobIds.has(row.jobId);
-    if (row.fromAgentId === agentId && row.toAgentId !== agentId) {
-      if (stamped) {
-        asked.add(row.toAgentId);
-        members.add(row.seq);
+export async function assembleRouterContext(opts: { db: Db; serviceRoot: string }): Promise<AssembledContext> {
+  return { system: await composeSystem(opts.db, opts.serviceRoot, null), tools: routerTools() };
+}
+
+/** routerUtterance is what Ankur said to the router as it reads it. */
+export function routerUtterance(utterance: string): string {
+  return `[From: Ankur · ${formatISO(new Date())}]\n${utterance}`;
+}
+
+/** The result a step loaded from the log shows for a call whose result was never recorded. */
+export const NO_RESULT = "[no result] hath stopped before this call returned, so it may or may not have taken effect.";
+
+/** How many log rows loadWindow reads at a time. */
+const LOAD_PAGE_ROWS = 500;
+
+/**
+ * loadWindow fills an agent's window from what the log and the transcript hold, the first time
+ * this process runs it: its steps, newest first until they pass `budgetTokens` (each a logged model
+ * turn that called a tool, with its logged results; a call with none shows NO_RESULT), then the
+ * messages addressed to it from the oldest loaded step on (all of them when every step loaded), in
+ * time order. Cancelled calls and turns that called no tool are not steps.
+ */
+export async function loadWindow(db: Db, transcript: TranscriptStore, window: ContextWindow, agentId: string, budgetTokens: number): Promise<void> {
+  const steps: { at: Date; turn: DwarMessage; results: DwarToolResultBlock[] }[] = [];
+  const results = new Map<string, DwarToolResultBlock>();
+  let tokens = 0;
+  let before: Date | undefined;
+  let olderExist = false;
+  paging: for (;;) {
+    const rows = await db
+      .select({ event: agentLogs.event, payload: agentLogs.payload, createdAt: agentLogs.createdAt })
+      .from(agentLogs)
+      .where(and(eq(agentLogs.agentId, agentId), inArray(agentLogs.event, ["response", "tool_result"]), before === undefined ? undefined : lt(agentLogs.createdAt, before)))
+      .orderBy(desc(agentLogs.createdAt), desc(agentLogs.id))
+      .limit(LOAD_PAGE_ROWS);
+    for (const row of rows) {
+      const payload = row.payload as Record<string, unknown>;
+      if (row.event === "tool_result") {
+        const id = String(payload.tool_use_id);
+        results.set(id, { type: "tool_result", tool_use_id: id, content: typeof payload.content === "string" ? payload.content : JSON.stringify(payload.content ?? ""), is_error: payload.is_error === true });
+        continue;
       }
-    } else if (stamped || (row.kind !== "notice" && asked.has(row.fromAgentId))) {
-      members.add(row.seq);
+      const content = Array.isArray(payload.content) ? (payload.content as DwarResponseBlock[]) : [];
+      const uses = content.filter((block) => block.type === "tool_use");
+      if (payload.aborted === true || uses.length === 0) {
+        continue;
+      }
+      const turn: DwarMessage = { role: "assistant", content, ...(typeof payload.provider === "string" ? { provider: payload.provider as DwarProvider } : {}) };
+      const step = {
+        at: row.createdAt,
+        turn,
+        results: uses.map((use) => results.get(use.id) ?? { type: "tool_result" as const, tool_use_id: use.id, content: NO_RESULT, is_error: true }),
+      };
+      tokens += messageTokens(turn) + messageTokens({ role: "user", content: step.results });
+      if (tokens > budgetTokens && steps.length > 0) {
+        olderExist = true;
+        break paging;
+      }
+      steps.unshift(step);
     }
+    if (rows.length < LOAD_PAGE_ROWS) {
+      break;
+    }
+    before = rows.at(-1)!.createdAt;
   }
-  return members;
+  const inbound = transcript.inboundAfter(agentId, 0);
+  const from = olderExist ? steps[0]!.at : undefined;
+  const messages = inbound.filter((row) => from === undefined || row.createdAt >= from).map((row) => ({ at: row.createdAt, text: messageText(row) }));
+  window.load({ messages, steps }, olderExist || messages.length < inbound.length, inbound.at(-1)?.seq ?? 0);
 }
 
-/**
- * threadWindow is the thread entries an agent reads: every message of its open jobs, whole,
- * then the newest of the others up to `window.chars`, all in thread order, and never more than
- * `roomChars` (the room the prompt ceiling leaves), the oldest dropping first.
- */
-export function threadWindow(
-  thread: TranscriptEntry[],
-  agentId: string,
-  openJobIds: ReadonlySet<string>,
-  window: Pick<ThreadWindow, "chars" | "stepChars">,
-  roomChars: number,
-): TranscriptEntry[] {
-  const open = openJobEntries(thread, agentId, openJobIds);
-  const others = thread.filter((row) => !open.has(row.seq));
-  const chars = Math.min(window.chars, roomChars);
-  const first = windowStart(
-    others.map((row) => transcriptText(row, agentId).length),
-    { chars, stepChars: Math.max(1, Math.min(window.stepChars, Math.floor(chars / 4))) },
-  );
-  const shown = new Set([...open, ...others.slice(first).map((row) => row.seq)]);
-  const picked = thread.filter((row) => shown.has(row.seq));
-  let total = picked.reduce((sum, row) => sum + transcriptText(row, agentId).length, 0);
-  let from = 0;
-  while (total > roomChars && from < picked.length - 1) {
-    total -= transcriptText(picked[from]!, agentId).length;
-    from += 1;
-  }
-  return picked.slice(from);
-}
-
-/**
- * An agent's request: its system, then its thread window (see threadWindow), no wider than
- * the room the budget leaves after the system and the tools. Messages that left the window
- * are reached through get_logs and memory.
- * For a wake that continues a job, the job's earlier steps come with it (see continuation.ts).
- */
-export async function assembleContext(opts: {
-  db: Db;
-  agentId: string;
-  transcript: TranscriptStore;
-  serviceRoot: string;
-  window: ThreadWindow;
-  /** The wake's id, job and files folder, when it is on a job that earlier wakes worked. */
-  continuation: { wakeId: string; jobId: string; filesDir: string } | null;
-}): Promise<AssembledContext> {
-  const system = await composeSystem(opts.db, opts.serviceRoot, opts.agentId);
-  const thread = opts.transcript.transcriptFor(opts.agentId);
-  const tools = agentTools();
-  const openJobIds = new Set(
-    (
-      await opts.db
-        .select({ id: jobs.id })
-        .from(jobs)
-        .where(and(eq(jobs.agentId, opts.agentId), inArray(jobs.state, [...OPEN_STATES])))
-    ).map((row) => row.id),
-  );
-  const fixedTokens = Math.ceil(systemChars(system) / PROSE_CHARS_PER_TOKEN) + Math.ceil(JSON.stringify(tools).length / DATA_CHARS_PER_TOKEN);
-  const roomChars = Math.floor(Math.max(0, opts.window.budgetTokens - fixedTokens) * PROSE_CHARS_PER_TOKEN);
-  const shown = threadWindow(thread, opts.agentId, openJobIds, opts.window, roomChars);
-  const { turns: continued, lastStepAt } = opts.continuation === null ? { turns: [], lastStepAt: null } : await continuedTurns(opts.db, { agentId: opts.agentId, ...opts.continuation });
-  const split = continued.length === 0 || lastStepAt === null ? null : lastStepAt;
-  const later = (row: TranscriptEntry) => split !== null && row.createdAt > split && !isOwnSend(row, opts.agentId);
-  const before = shown.filter((row) => !later(row));
-  const arrived = split === null ? null : foldArrivals(shown.filter(later), opts.agentId, ARRIVED_SINCE_STEP);
-  return {
-    system,
-    thread: historyFor(before, opts.agentId),
-    tools,
-    throughSeq: thread.at(-1)?.seq ?? 0,
-    ...(continued.length > 0 ? { continued } : {}),
-    ...(arrived === null ? {} : { arrived }),
-  };
-}
-
-/**
- * The router's request. The router is ephemeral: it sees its system and this
- * one utterance, never an earlier run, a message sent as Ankur, or a reply to
- * him. The org's current state reaches it only through the system and its tools.
- */
-export async function assembleRouterContext(opts: {
-  db: Db;
-  serviceRoot: string;
-  /** What Ankur just said. */
-  utterance: string;
-}): Promise<AssembledContext> {
-  return {
-    system: await composeSystem(opts.db, opts.serviceRoot, null),
-    thread: [{ role: "user", content: `[From: Ankur · ${formatISO(new Date())}]\n${opts.utterance}` }],
-    tools: routerTools(),
-    throughSeq: 0,
-  };
-}
-
-/** What arrived in an agent's thread since a seq, folded into one turn (see arrivalsSince). */
-export type Arrivals = {
-  /** Messages to the agent, its own notes, and what hath sent for it; null when none. */
-  turn: DwarMessage | null;
-  /** The newest seq seen, own messages included. */
-  throughSeq: number;
-};
-
-/**
- * arrivalsSince folds thread entries newer than `afterSeq` into one user turn, so messages that
- * land mid-wake join the scratchpad at the point they arrived instead of rewriting the history
- * above it. Each is marked with its job. The agent's own sends are not folded back in: the
- * step that made each already holds the call.
- */
-export function arrivalsSince(transcript: TranscriptStore, agentId: string, afterSeq: number): Arrivals {
-  const fresh = transcript.transcriptFor(agentId).filter((row) => row.seq > afterSeq);
-  if (fresh.length === 0) {
-    return { turn: null, throughSeq: afterSeq };
-  }
-  return { turn: foldArrivals(fresh, agentId, ARRIVED_DURING_WAKE), throughSeq: fresh.at(-1)!.seq };
-}
-
-const ARRIVED_DURING_WAKE = "[Arrived during this wake]";
-const ARRIVED_SINCE_STEP = "[Arrived since your last step]";
-
-/** isOwnSend is true for a message the agent itself sent to someone else, as opposed to one hath sent for it. */
-function isOwnSend(row: TranscriptEntry, agentId: string): boolean {
-  return row.fromAgentId === agentId && row.toAgentId !== agentId && row.sentBy !== "hath";
-}
-
-/**
- * foldArrivals folds thread entries into one user turn under `label`, or null when none is
- * to show: what reached the agent, then what hath sent for it. Its own sends are left out.
- */
-function foldArrivals(rows: TranscriptEntry[], agentId: string, label: string): DwarMessage | null {
-  const arrived = rows.filter((row) => row.fromAgentId !== agentId || row.toAgentId === agentId);
-  const own = rows.filter((row) => row.fromAgentId === agentId && row.toAgentId !== agentId);
-  const text = (heading: string, group: TranscriptEntry[]): string[] =>
-    group.length === 0 ? [] : [heading, ...group.map((row) => transcriptText(row, agentId, true))];
-  const parts = [...text(label, arrived), ...text("[Sent for you by hath]", own.filter((row) => row.sentBy === "hath"))];
-  return parts.length === 0 ? null : { role: "user", content: parts.join("\n\n") };
-}
-
-/**
- * labelEntry gives a thread row its turn role and `[From:]`/`[To:]`/`[Thought]`/`[Notice from hath]`
- * label from this agent's point of view, stamped with when the row was written (ISO 8601
- * in the box's `TZ` with its offset, `2026-10-02T13:14:48-04:00`) so the agent knows the
- * date and time it is acting at. A report's job status follows the time.
- */
-function labelEntry(
-  row: TranscriptEntry,
-  agentId: string,
-  withJob: boolean,
-): { role: "user" | "assistant"; label: string } {
-  const stamp = row.status === null ? formatISO(row.createdAt) : `${formatISO(row.createdAt)} · ${row.status}`;
-  const at = withJob && row.jobNumber !== undefined ? `${stamp} · job #${row.jobNumber}` : stamp;
-  if (row.kind === "notice") {
-    return { role: "user", label: `[Notice from hath · ${at}]` };
-  }
-  if (row.fromAgentId === agentId && row.toAgentId === agentId) {
-    return { role: "assistant", label: `[Thought · ${at}]` };
-  }
-  if (row.toAgentId === agentId) {
-    return { role: "user", label: `[From: ${row.fromAgentId === null ? "Ankur" : row.fromAgentId} · ${at}]` };
-  }
-  return { role: "assistant", label: `[To: ${row.toAgentId === null ? "Ankur" : row.toAgentId} · ${at}]` };
-}
-
-/** A history entry: always plain text, so its length is its size in the window. */
-type TextMessage = DwarMessage & { content: string };
-
-/**
- * historyFor is an agent's history as it reads it, oldest first: each message in `thread`
- * with its label (see transcriptText). What the agent did and read lives in its tool log,
- * which get_logs searches; the history holds what it said and was told, and the agent
- * treats its own messages as true.
- */
-function historyFor(thread: TranscriptEntry[], agentId: string): TextMessage[] {
-  return thread.map((row) => ({ role: labelEntry(row, agentId, false).role, content: transcriptText(row, agentId) }));
-}
-
-/** transcriptText is a transcript row as this agent reads it: its label, then its body. */
-export function transcriptText(row: TranscriptEntry, agentId: string, withJob = false): string {
-  return `${labelEntry(row, agentId, withJob).label}\n${row.content}`;
+/** arrivalsSince is every message addressed to the agent after `afterSeq`, as it reads them, and the newest seq among them. */
+export function arrivalsSince(transcript: TranscriptStore, agentId: string, afterSeq: number): { texts: string[]; throughSeq: number } {
+  const fresh = transcript.inboundAfter(agentId, afterSeq);
+  return { texts: fresh.map((row) => messageText(row)), throughSeq: fresh.at(-1)?.seq ?? afterSeq };
 }

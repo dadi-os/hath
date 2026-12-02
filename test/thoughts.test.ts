@@ -38,7 +38,7 @@ test("thoughts go out leading and trailing at most once per interval, numbered b
   thoughts.thinking(first, "first.");
   assert.deepEqual(sent.map((event) => event.text), ["Reading"]);
   await tick(60);
-  assert.deepEqual(sent.map((event) => [event.agent_id, event.wake_id, event.step, event.seq, event.text, event.thinking]), [
+  assert.deepEqual(sent.map((event) => [event.agent_id, event.run_id, event.step, event.seq, event.text, event.thinking]), [
     ["a", "wake-1", 1, 1, "Reading", "Reading "],
     ["a", "wake-1", 1, 2, "Reading the page first.", "Reading the page first."],
   ]);
@@ -49,7 +49,7 @@ test("thoughts go out leading and trailing at most once per interval, numbered b
   await tick(60);
   assert.deepEqual([sent.at(-1)?.step, sent.at(-1)?.seq, sent.at(-1)?.text], [2, 1, "Next."], "a new step counts seq from 1 again");
 
-  thoughts.wakeEnded("wake-1");
+  thoughts.runEnded("wake-1");
   const fresh = thoughts.stepStarted("a", "wake-2");
   assert.equal(fresh.step, 1);
 });

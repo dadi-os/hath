@@ -1,23 +1,16 @@
 /**
- * The ticker: wakes the agents whose waits are due, tells agents their answer time passed, fires due
- * reminders and sweeps the file caches. A reminder with a job fires into it; one without opens a
- * fresh job of its own with no requester and closes its previous run's.
+ * The ticker: wakes the agents whose waits are due, fires due reminders and sweeps the file
+ * caches. A firing is a message from the agent to itself (see fire).
  */
 
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, lte } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { agents, jobs, reminders, type ReminderRow } from "../db/schema.js";
-import type { WakeOrigin } from "../types/domain.js";
-import { clip, localTime, recordActivity } from "./activity.js";
+import { agents, reminders, type ReminderRow } from "../db/schema.js";
+import { clip, recordActivity } from "./activity.js";
 import { deliverAgentMessage, type DeliverDeps } from "./deliver.js";
 import type { EventBus } from "./events.js";
-import { OPEN_STATES } from "./jobs.js";
-import { openRunJob } from "./job-of.js";
 import { nextRunAfter } from "./reminders.js";
-import type { WakeActivity } from "./wake-activity.js";
 import { SWEEP_INTERVAL_MS } from "./retention.js";
-import type { TranscriptStore } from "./transcript.js";
-import { checkAnswerBy } from "./answer-by.js";
 import { checkDueWatches, type WatchDeps } from "./watches.js";
 
 type SchedulerLog = {
@@ -40,20 +33,14 @@ type Fired = { row: ReminderRow; firedAt: Date; run: number; retired: boolean };
 const NOTE_DIGEST_CHARS = 160;
 
 /**
- * Polls every `tickSeconds`: sweeps the file caches once a day, wakes each agent
- * whose wait is due, tells each whose Ankur job is past its answer time, fires due reminders.
+ * Polls every `tickSeconds`: sweeps the file caches once a day, wakes each agent whose wait is
+ * due, fires due reminders.
  */
 export function createScheduler(opts: {
   db: Db;
-  transcript: TranscriptStore;
   events: EventBus;
-  enqueue: (agentId: string, reason?: string, origin?: WakeOrigin) => string;
-  /** Cancels the model call of a running loop (see engine.ts). */
-  preempt: (agentId: string, jobId: string) => void;
-  /** Told of each message a firing delivers, so the woken wake reports its count. */
-  wakeActivity: WakeActivity;
-  /** `runtime.answer_by_minutes`. */
-  answerByMinutes: number;
+  /** How a firing is delivered (see deliver.ts). */
+  deliver: DeliverDeps;
   log: SchedulerLog;
   tickSeconds: number;
   /** What a due wait needs (see watches.ts). */
@@ -64,15 +51,6 @@ export function createScheduler(opts: {
   let timer: ReturnType<typeof setInterval> | undefined;
   let ticking = false;
   let lastSweep: Date | undefined;
-  const deliver: DeliverDeps = {
-    db: opts.db,
-    transcript: opts.transcript,
-    events: opts.events,
-    enqueue: opts.enqueue,
-    preempt: opts.preempt,
-    wakeActivity: opts.wakeActivity,
-    answerByMinutes: opts.answerByMinutes,
-  };
 
   /**
    * advanceDue takes every due active reminder, at most once: a one-shot is deleted, a cadence
@@ -114,82 +92,17 @@ export function createScheduler(opts: {
     });
   }
 
-  /** The words a firing wakes the agent with, and the start of its notice. */
-  function named(row: ReminderRow): string {
-    return row.title === null ? "your reminder" : `your reminder "${row.title}"`;
-  }
-
   /**
-   * fireFresh opens a job for one firing of a reminder with no job: its previous run's job is
-   * done, the firing is a notice of the agent to itself that wakes it, and the job has no
-   * requester. The wake header shows the reminder's note.
+   * fire delivers one firing: a message of kind `reminder` from the agent to itself carrying the
+   * reminder's title, with its note as the text, which starts the agent like any other message.
    */
-  async function fireFresh({ row, firedAt }: Fired): Promise<void> {
-    if (row.lastJobId !== null) {
-      await opts.db
-        .update(jobs)
-        .set({ state: "done", updatedAt: new Date() })
-        .where(and(eq(jobs.id, row.lastJobId), inArray(jobs.state, [...OPEN_STATES])));
-    }
-    let jobId = "";
-    await deliverAgentMessage(deliver, {
-      fromAgentId: row.agentId,
-      toAgentId: row.agentId,
-      // A one-shot's row is gone once it fires, so its note travels in the notice; a cadence's note is in the wake header.
-      content: row.recurrence === null ? `[Reminder${row.title === null ? "" : ` "${row.title}"`}] ${row.note}` : `${named(row).replace(/^y/, "Y")} fired for its ${localTime(firedAt)} run.`,
-      notice: "reminder",
-      wokenBy: named(row),
-      scheduleId: row.id,
-      opens: async (message) => {
-        jobId = (await openRunJob(opts.db, { agentId: row.agentId, seq: message.seq, reminderId: row.id, requesterId: row.agentId })).id;
-        return jobId;
-      },
-    });
-    if (row.recurrence !== null) {
-      await opts.db.update(reminders).set({ lastJobId: jobId }).where(eq(reminders.id, row.id));
-    }
-    await recordActivity(opts.db, { agentId: row.agentId, jobId, kind: "reminder", subject: row.title ?? clip(row.note, 60), digest: "fired" });
-  }
-
-  /**
-   * fireIntoJob wakes the agent in the reminder's job, which a done or blocked job returns to
-   * open, with the note it left. A stopped job takes no reminder: a one-shot is dropped, and a
-   * cadence on that job ends.
-   */
-  async function fireIntoJob({ row, run }: Fired): Promise<void> {
-    const [target] = await opts.db.select().from(jobs).where(eq(jobs.id, row.jobId!));
-    if (target === undefined || target.state === "stopped") {
-      opts.log.info({ code: "reminder_job_stopped", reminder_id: row.id, job_id: row.jobId }, "reminder dropped: its job was stopped");
-      if (row.recurrence !== null) {
-        await opts.db.update(reminders).set({ active: false }).where(eq(reminders.id, row.id));
-      }
+  async function fire({ row, retired }: Fired): Promise<void> {
+    if (retired) {
+      opts.log.error({ code: "schedule_target_unavailable", agent_id: row.agentId, reason: "retired", reminder_id: row.id }, "schedule target unavailable");
       return;
     }
-    if (!(OPEN_STATES as readonly string[]).includes(target.state)) {
-      await opts.db.update(jobs).set({ state: "open", closedSeq: null, updatedAt: new Date() }).where(eq(jobs.id, target.id));
-    }
-    const head = row.recurrence === null ? "[Reminder" : `[Reminder, run ${run}${row.recurrence.max_runs === null ? "" : ` of ${row.recurrence.max_runs}`}`;
-    await deliverAgentMessage(deliver, {
-      fromAgentId: row.agentId,
-      toAgentId: row.agentId,
-      content: `${head}${row.title === null ? "" : ` "${row.title}"`}] ${row.note}`,
-      notice: "reminder",
-      wokenBy: named(row),
-      scheduleId: row.id,
-      jobId: target.id,
-    });
-    if (row.recurrence !== null) {
-      await opts.db.update(reminders).set({ lastJobId: target.id }).where(eq(reminders.id, row.id));
-    }
-    await recordActivity(opts.db, { agentId: row.agentId, jobId: target.id, kind: "reminder", subject: row.title ?? clip(row.note, 60), digest: `fired: ${clip(row.note, NOTE_DIGEST_CHARS)}` });
-  }
-
-  async function fire(fired: Fired): Promise<void> {
-    if (fired.retired) {
-      opts.log.error({ code: "schedule_target_unavailable", agent_id: fired.row.agentId, reason: "retired", reminder_id: fired.row.id }, "schedule target unavailable");
-      return;
-    }
-    await (fired.row.jobId === null ? fireFresh(fired) : fireIntoJob(fired));
+    await deliverAgentMessage(opts.deliver, { fromAgentId: row.agentId, toAgentId: row.agentId, content: row.note, reminder: { title: row.title } });
+    await recordActivity(opts.db, { agentId: row.agentId, kind: "reminder", subject: row.title ?? clip(row.note, 60), digest: `fired: ${clip(row.note, NOTE_DIGEST_CHARS)}` });
   }
 
   async function tick(now = new Date()): Promise<void> {
@@ -199,7 +112,6 @@ export function createScheduler(opts: {
     ticking = true;
     try {
       await checkDueWatches(opts.watches, now);
-      await checkAnswerBy({ deliver, nas: opts.watches.nas }, now);
       const fired = await advanceDue(now);
       if (fired.length > 0) {
         opts.events.emit({ type: "schedules_changed", at: new Date().toISOString() });

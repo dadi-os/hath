@@ -1,54 +1,42 @@
-/** Stopping an agent's job: end its run, halt its helper tasks, mark the job stopped. */
+/** Stopping an agent: end its run, hold what is queued for it, halt its helper tasks. */
 
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { helperSteers, jobs } from "../db/schema.js";
+import { helperSteers } from "../db/schema.js";
 import type { NasClient } from "../nas/client.js";
 import { parseTaskAddress } from "../tools/helper/tasks.js";
 import { recordActivity } from "./activity.js";
 import type { Interrupts } from "./interrupts.js";
-import { OPEN_STATES } from "./jobs.js";
+import { clearWatch } from "./watches.js";
 
-export type StopDeps = {
-  db: Db;
-  nas: NasClient;
-  interrupts: Interrupts;
-  /** The job the agent's current wake is on, or null when it has no wake or none is on a job. */
-  wakeJobId: (agentId: string) => string | null;
-};
+export type StopDeps = { db: Db; nas: NasClient; interrupts: Interrupts };
 
-/** What a stop did. */
+/** What a stop did (the body of `POST /agents/:id/stop`). */
 export type StopResult = {
+  agent_id: string;
   /** True when the agent's loop was running and was ended. */
   ended_run: boolean;
-  /** The stopped job's number, or null when the agent had no open job. */
-  job: number | null;
-  /** The helper tasks halted, and any that could not be (never skipped silently). */
+  /** The helper tasks halted, as task addresses such as `task/browser/3`. */
   stopped_tasks: string[];
+  /** Tasks that could not be halted, never skipped silently. */
   halt_failed: { task: string; error: string }[];
 };
 
 /**
  * stopAgent ends `agentId`'s running loop at once (the model call in flight is cancelled and no
- * further tool call runs), drops every run already queued for it, halts the helper tasks steered
- * in its open jobs, and marks all of them stopped by `by`, so nothing already addressed to it
- * restarts it: only a new message or job does. `job` reports the primary one: the job its wake is
- * on, else the one Ankur gave it. Reminders of a stopped job are dropped when they fire.
+ * further tool call runs), drops every run already queued for it, halts every helper task it
+ * steered that Nas reports working, and drops its watch, so nothing already addressed to it
+ * restarts it: only something new does. Its reminders stay as they are.
  */
 export async function stopAgent(deps: StopDeps, agentId: string, by: string): Promise<StopResult> {
   const endedRun = deps.interrupts.stop(agentId);
   deps.interrupts.hold(agentId);
-  const wakeJob = deps.wakeJobId(agentId);
-  const open = await deps.db.select().from(jobs).where(and(eq(jobs.agentId, agentId), inArray(jobs.state, [...OPEN_STATES])));
-  if (open.length === 0) {
-    return { ended_run: endedRun, job: null, stopped_tasks: [], halt_failed: [] };
-  }
-  const job = open.find((row) => row.id === wakeJob) ?? open.find((row) => row.requesterId === null) ?? open[0]!;
-  const now = new Date();
-  await deps.db.update(jobs).set({ state: "stopped", stoppedAt: now, stoppedBy: by, updatedAt: now }).where(inArray(jobs.id, open.map((row) => row.id)));
-  const steered = await deps.db.select({ task: helperSteers.task }).from(helperSteers).where(inArray(helperSteers.jobId, open.map((row) => row.id)));
+  await clearWatch(deps.db, agentId);
+  const steered = await deps.db.select({ task: helperSteers.task }).from(helperSteers).where(eq(helperSteers.agentId, agentId));
+  const working = steered.length === 0 ? new Set<string>() : new Set((await deps.nas.listTasks()).filter((task) => task.status === "working").map((task) => task.task));
+  const live = steered.map((row) => row.task).filter((task) => working.has(task));
   const results = await Promise.allSettled(
-    steered.map(async ({ task }) => {
+    live.map(async (task) => {
       const address = parseTaskAddress(task);
       if (address === null) {
         throw new Error(`${task} is not a task address`);
@@ -59,13 +47,13 @@ export async function stopAgent(deps: StopDeps, agentId: string, by: string): Pr
   const stopped: string[] = [];
   const failed: { task: string; error: string }[] = [];
   results.forEach((result, index) => {
-    const task = steered[index]!.task;
+    const task = live[index]!;
     if (result.status === "fulfilled") {
       stopped.push(task);
     } else {
       failed.push({ task, error: result.reason instanceof Error ? result.reason.message : String(result.reason) });
     }
   });
-  await recordActivity(deps.db, { agentId, jobId: job.id, kind: "stop", subject: `job #${job.openedSeq}`, digest: `stopped by ${by}` });
-  return { ended_run: endedRun, job: job.openedSeq, stopped_tasks: stopped, halt_failed: failed };
+  await recordActivity(deps.db, { agentId, kind: "stop", subject: agentId, digest: `stopped by ${by}` });
+  return { agent_id: agentId, ended_run: endedRun, stopped_tasks: stopped, halt_failed: failed };
 }

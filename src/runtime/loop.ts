@@ -1,6 +1,6 @@
 /**
- * The agent's loop: one run over the agent's wake. Each step folds in what arrived since the
- * last one, makes one model call and runs the tools it asked for.
+ * The agent's loop: one pass of a run over the agent's window. Each step folds in what arrived
+ * since the last one, makes one model call and runs the tools it asked for.
  */
 
 import type { DwarChatRequest, DwarChatResponse, DwarToolUseBlock } from "../types/domain.js";
@@ -10,48 +10,41 @@ import { cancelReminder, setReminder } from "../tools/hath/reminders.js";
 import type { ToolExecResult } from "../tools/shared.js";
 import { steerBrowser, steerTerminal, stopTask } from "../tools/helper/tasks.js";
 import type { Interrupts } from "./interrupts.js";
-import { callModel, runStep, stepRequest, syncWake, type StepDeps } from "./step.js";
+import { callModel, prepareStep, runStep, stepRequest, type StepDeps } from "./step.js";
 
 /** What the loop needs beside the step deps. */
 export type AgentLoopDeps = StepDeps & {
   interrupts: Interrupts;
   /** Runs once, before the run's first model call: the agent is awake, so whatever it waited on no longer holds. */
   woke: () => Promise<void>;
-  /** The note a yield is answered with once, or null when the job needs none (see yield-reminder.ts). */
-  yieldReminder: () => Promise<string | null>;
-  /** Records that the agent waits on its job's pending items, when it has any and its empty check-ins are not spent (see watches.ts armImplicitWait). */
+  /** Records that the agent waits on its pending items, when it has any and its empty check-ins are not spent (see watches.ts armImplicitWait). */
   watchPending: () => Promise<void>;
   /** Writes the log row of a model call that was cancelled before it answered. */
   logAborted: () => Promise<void>;
 };
 
 /**
- * runAgentLoop runs the agent over its wake until it yields. Messages that arrive between
- * steps join the next one; one from the requester of the wake's job also cancels the model
- * call in flight, and the step runs again with it in view. A stop ends the run: no further tool
- * call runs and the model call in flight is cancelled. A run that finds nothing new since the
- * agent last yielded in this wake ends without a model call, as when a helper's report queues a
- * run behind one that already read it. A turn of text and no tool call is the agent's answer
- * (see send.ts replyWithText). A run that ends with asks or helpers pending records what it
- * waits on first, so their answer wakes it, or the facts do after `runtime.wait_backoff_minutes`. A yield
- * that leaves the job unanswered, with nothing pending to wake the agent, is answered once with
- * the reminder yieldReminder gives. A turn of only sends and steers, with any saves, ends the
- * run like a yield (see endsOnItsOwn).
+ * runAgentLoop runs the agent over its window until it yields. Messages that arrive between
+ * steps join the next one; one from Ankur also cancels the model call in flight, and the step
+ * runs again with it in view. A stop ends the run: no further tool call runs and the model call
+ * in flight is cancelled. A pass that finds nothing new since the agent last yielded ends without
+ * a model call, as when a helper's report queues a pass behind one that already read it. A pass
+ * that ends with asks or helpers pending records what it waits on first, so their answer wakes
+ * it, or the facts do after `runtime.wait_backoff_minutes`. A turn of only sends and steers, with
+ * any saves, ends the pass like a yield (see endsOnItsOwn).
  */
 export async function runAgentLoop(deps: AgentLoopDeps): Promise<void> {
   const stopped = () => deps.interrupts.isStopped(deps.agentId);
   deps.interrupts.enter(deps.agentId);
   try {
-    let reminded = false;
     let woke = false;
     for (;;) {
       if (stopped()) {
         return;
       }
       const signal = deps.interrupts.begin(deps.agentId);
-      const assembled = await deps.assemble();
-      syncWake(deps, assembled);
-      if (stopped() || deps.wake.unchangedSinceYield()) {
+      const assembled = await prepareStep(deps);
+      if (stopped() || deps.window.unchangedSinceYield()) {
         return;
       }
       if (!woke) {
@@ -72,14 +65,6 @@ export async function runAgentLoop(deps: AgentLoopDeps): Promise<void> {
       if ((await runStep({ ...deps, executeTool: tracked }, response, stopped)) || (!stopped() && (await endsOnItsOwn(deps, outcomes)))) {
         if (!stopped()) {
           await deps.watchPending();
-        }
-        if (!stopped() && !reminded) {
-          const unanswered = await deps.yieldReminder();
-          if (unanswered !== null) {
-            reminded = true;
-            deps.wake.push({ message: { role: "user", content: unanswered } });
-            continue;
-          }
         }
         return;
       }
@@ -118,7 +103,7 @@ async function callUnlessPreempted(
  * endsOnItsOwn is true when a turn ends the run without a model call to yield: it has a
  * send_message or a steer, no call in it failed, and every call in it was one of those or a save
  * that records what the message reports (SAVES). A store alone does not end the run: the agent
- * reads what it stored before it replies. The run is marked yielded, so the yield reminder still applies.
+ * reads what it stored before it replies. The pass is marked yielded.
  */
 async function endsOnItsOwn(deps: AgentLoopDeps, outcomes: { call: DwarToolUseBlock; result: ToolExecResult }[]): Promise<boolean> {
   const ends = outcomes.some(({ call }) => call.name === SEND_MESSAGE || HELPER_STEERS.has(call.name));
@@ -126,7 +111,7 @@ async function endsOnItsOwn(deps: AgentLoopDeps, outcomes: { call: DwarToolUseBl
   if (!ends || !outcomes.every(({ call, result }) => allowed(call.name) && !result.isError)) {
     return false;
   }
-  deps.wake.markYield();
+  deps.window.markYield();
   return true;
 }
 

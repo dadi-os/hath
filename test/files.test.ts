@@ -41,7 +41,6 @@ test("read_file returns an image to the agent as an image block, stores a receip
   const image = await readFile.handler(ctx, { path: "/home/shot.png" });
   assert.equal(image.isError, false);
   assert.equal(image.content, "[image: /home/shot.png, image/png, 1 KB]");
-  assert.equal(image.state, "image:/home/shot.png");
   assert.deepEqual(image.modelContent, [
     { type: "text", text: "image: /home/shot.png (image/png, 1 KB)" },
     { type: "image", media_type: "image/png", data: bytes.toString("base64") },

@@ -29,7 +29,7 @@ test("list_reminders shows an agent's reminders soonest first, another's on requ
 
   const own = JSON.parse((await executeTool(ctx, toolCall("list_reminders", {}))).content);
   assert.deepEqual(own.reminders.map((row: { note: string }) => row.note), ["check back", "Do it."], "active ones, soonest first");
-  assert.deepEqual(Object.keys(own.reminders[0]).sort(), ["cadence", "id", "job", "last_run", "next_run", "next_run_at", "note", "runs", "title"]);
+  assert.deepEqual(Object.keys(own.reminders[0]).sort(), ["cadence", "id", "last_run", "next_run", "next_run_at", "note", "runs", "title"]);
   const read = JSON.parse((await executeTool(runtime.toolContext(readerId), toolCall("list_reminders", { agent_id: agentId, include_ended: true }))).content);
   assert.equal(read.agent_id, agentId);
   const seen = read.reminders.map((row: { note: string; next_run: string }) => `${row.note}${row.next_run === "ended" ? " (ended)" : ""}`).sort();
