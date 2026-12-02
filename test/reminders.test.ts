@@ -151,23 +151,9 @@ test("cancel ends a cadence by title, a family by prefix, and only the caller's 
   await runtime.waitUntilIdle();
 });
 
-test("the retired routine tools answer with how to call remind_me instead", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "routine-owner", systemPrompt: "owner" });
-  const { runtime } = harness();
-  const ctx = runtime.toolContext(agentId);
-  const set = await executeTool(ctx, call("set_routine", { title: "Morning due check", procedure: "Read D2L.", at: "07:00" }));
-  assert.equal(set.isError, true);
-  assert.match(set.content, /^set_routine no longer exists: use remind_me with title, note and every/);
-  assert.match((await executeTool(ctx, call("end_routine", { title: "x" }))).content, /action "cancel"/);
-  assert.match((await executeTool(ctx, call("list_routines", {}))).content, /action "list"/);
-  assert.match((await executeTool(ctx, call("schedule_message", {}))).content, /^unknown tool: schedule_message$/);
-  assert.equal((await handle.db.select().from(reminders)).length, 0);
-});
-
 test("a due cadence opens a fresh job with no requester, shows its note, and closes its previous run", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "routine-runner", systemPrompt: "runner" });
+  const agentId = await insertAgent(handle.db, { id: "duty-runner", systemPrompt: "runner" });
   const requests: DwarChatRequest[] = [];
   const { runtime } = harness((request) => requests.push(structuredClone(request)));
   const [reminder] = await handle.db
@@ -211,7 +197,7 @@ test("a due cadence opens a fresh job with no requester, shows its note, and clo
 
 test("a missed run fires once after an outage, and max_runs ends a cadence", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "routine-runner", systemPrompt: "runner" });
+  const agentId = await insertAgent(handle.db, { id: "duty-runner", systemPrompt: "runner" });
   const { runtime } = harness();
   const anchor = new Date(Date.now() - 7 * 3_600_000 - 60_000);
   await handle.db.insert(reminders).values({
@@ -266,7 +252,7 @@ test("a one-shot fires into its job once and reopens a done job; a stopped job's
   assert.equal((await handle.db.select().from(messages)).length, before, "nothing delivered into a stopped job");
 });
 
-test("GET /agents/:id/reminders is one list; the compat GET /agents/:id/routines and both DELETEs keep the old shapes", async () => {
+test("GET /agents/:id/reminders lists one-shots and cadences next run first, and DELETE /reminders/:id cancels as Ankur", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
   const { runtime } = harness();
@@ -276,25 +262,14 @@ test("GET /agents/:id/reminders is one list; the compat GET /agents/:id/routines
   const once = JSON.parse((await executeTool(ctx, call("remind_me", { in: "2h", note: "check back" }))).content);
 
   const list = (await app.inject({ method: "GET", url: `/agents/${agentId}/reminders` })).json();
-  assert.equal(list.reminders.length, 2);
-  assert.deepEqual(list.reminders.find((row: { id: string }) => row.id === once.id), {
-    ...list.reminders.find((row: { id: string }) => row.id === once.id),
-    title: null,
-    note: "check back",
-    recurrence: null,
-    job_id: job.id,
-    active: true,
-  });
-  assert.equal(list.reminders.find((row: { id: string }) => row.id === cadence.id).recurrence.kind, "weekly");
+  assert.deepEqual(list.reminders.map((row: { id: string }) => row.id), [once.id, cadence.id], "next run first");
+  const [first, second] = list.reminders;
+  assert.deepEqual(Object.keys(first).sort(), ["active", "agent_id", "created_at", "id", "job_id", "last_job_id", "last_run_at", "next_run_at", "note", "recurrence", "runs", "title"]);
+  assert.deepEqual([first.title, first.note, first.recurrence, first.job_id, first.active], [null, "check back", null, job.id, true]);
+  assert.deepEqual(second.recurrence, { kind: "weekly", at_local: ["13:00"], days: ["sun"], every_minutes: null, max_runs: null });
+  assert.equal(second.job_id, null);
 
-  const compat = (await app.inject({ method: "GET", url: `/agents/${agentId}/routines` })).json();
-  assert.deepEqual(Object.keys(compat).sort(), ["reminders", "routines"]);
-  assert.deepEqual(Object.keys(compat.routines[0]).sort(), ["active", "agent_id", "at", "created_at", "days", "id", "last_job_id", "last_run_at", "next_run_at", "procedure", "title"]);
-  assert.deepEqual([compat.routines[0].title, compat.routines[0].procedure, compat.routines[0].at, compat.routines[0].days], ["Weekly", "Do it.", "13:00", ["sun"]]);
-  assert.deepEqual(Object.keys(compat.reminders[0]).sort(), ["agent_id", "id", "job_id", "note", "run_at"]);
-  assert.equal(compat.reminders[0].job_id, job.id);
-
-  assert.equal((await app.inject({ method: "DELETE", url: `/routines/${cadence.id}` })).json().routine_id, cadence.id);
+  assert.equal((await app.inject({ method: "DELETE", url: `/reminders/${cadence.id}` })).json().reminder_id, cadence.id);
   assert.equal((await app.inject({ method: "DELETE", url: `/reminders/${once.id}` })).json().reminder_id, once.id);
   assert.equal((await app.inject({ method: "DELETE", url: `/reminders/${once.id}` })).statusCode, 404);
   assert.equal((await handle.db.select().from(reminders)).length, 0);

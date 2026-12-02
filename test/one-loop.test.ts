@@ -232,7 +232,7 @@ test("ingest_memory sends every message Ankur wrote in the job as source_text, a
   await executeTool(ctx, call("i1", "ingest_memory", { text: "HW3 done." }));
   assert.equal(yaad.ingestCalls[0]?.source_text, "HW3 is due Nov 11\n\nI turned it in already");
 
-  await executeTool(runtime.toolContext(agentId), call("i2", "ingest_memory", { text: "A routine fact." }));
+  await executeTool(runtime.toolContext(agentId), call("i2", "ingest_memory", { text: "A plain fact." }));
   assert.equal("source_text" in yaad.ingestCalls[1]!, false);
 });
 

@@ -1,17 +1,14 @@
 /** Map Drizzle agent/log/reminder rows to API snake_case records. */
 
-import { format } from "date-fns";
 import { z } from "zod";
 import type { AgentLogRow, AgentRow, MessageRow, ReminderRow } from "./db/schema.js";
 import { recurrenceKind } from "./runtime/reminders.js";
 import type {
   AgentRecord,
-  LegacyReminderRecord,
   LogEvent,
   LogRecord,
   MessageRecord,
   ReminderRecord,
-  RoutineRecord,
   WakeEntry,
   WakeOutcome,
   WakeToolCall,
@@ -79,33 +76,6 @@ export function toReminderRecord(row: ReminderRow): ReminderRecord {
     active: row.active,
     created_at: row.createdAt.toISOString(),
   };
-}
-
-/**
- * DEPRECATED compat: a recurring reminder in the routine shape the clients built before
- * unification read. `title` falls back to the note's first line; `at` is the one time of day, or
- * the local time of the next run when there are several or it is an interval.
- */
-export function toRoutineRecord(row: ReminderRow): RoutineRecord {
-  const times = row.recurrence?.times ?? null;
-  return {
-    id: row.id,
-    agent_id: row.agentId,
-    title: row.title ?? (row.note.split("\n")[0] ?? "").slice(0, 60),
-    procedure: row.note,
-    at: times !== null && times.length === 1 ? times[0]! : format(row.nextRunAt, "HH:mm"),
-    days: row.recurrence?.days ?? null,
-    next_run_at: row.nextRunAt.toISOString(),
-    last_run_at: row.lastRunAt?.toISOString() ?? null,
-    last_job_id: row.lastJobId,
-    active: row.active,
-    created_at: row.createdAt.toISOString(),
-  };
-}
-
-/** DEPRECATED compat: a one-shot reminder in the shape the clients built before unification read. */
-export function toLegacyReminderRecord(row: ReminderRow): LegacyReminderRecord {
-  return { id: row.id, agent_id: row.agentId, job_id: row.jobId, note: row.note, run_at: row.nextRunAt.toISOString() };
 }
 
 /** The most characters of one tool result a wake detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */

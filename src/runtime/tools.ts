@@ -96,19 +96,6 @@ export function unexpectedToolError(err: unknown): ToolExecResult {
   return fail(String(err));
 }
 
-/**
- * The error a call to a retired tool gets instead of `unknown tool`, teaching its replacement.
- * The routine tools went when reminders were unified (2026-12-01); drop these lines one release
- * later, once no agent calls them.
- */
-const RETIRED_TOOLS: Record<string, string> = {
-  set_routine: 'set_routine no longer exists: use remind_me with title, note and every, e.g. {"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": "..."}; the same title changes it',
-  end_routine: 'end_routine no longer exists: use remind_me with action "cancel" and the title, e.g. {"action": "cancel", "title": "Email triage"}',
-  list_routines: 'list_routines no longer exists: use remind_me with action "list", e.g. {"action": "list"}',
-  list_reminders: 'list_reminders does not exist: use remind_me with action "list"',
-  cancel_reminder: 'cancel_reminder does not exist: use remind_me with action "cancel" and an id, title or title_prefix',
-};
-
 /** Dispatch a tool_use block for the caller; map Zod/4xx to tool errors.
  * A caller that just failed waits an adaptive backoff before its next call runs. */
 export async function executeTool(
@@ -211,7 +198,7 @@ async function dispatchTool(
     }
     const definition = agentRegistryTool(call.name);
     if (!definition) {
-      return fail(RETIRED_TOOLS[call.name] ?? `unknown tool: ${call.name}`);
+      return fail(`unknown tool: ${call.name}`);
     }
     if (ctx.callerId !== null) {
       await requireActiveAgent(ctx.db, ctx.callerId);

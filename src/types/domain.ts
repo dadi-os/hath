@@ -204,35 +204,6 @@ export type ReminderRecord = {
   created_at: string;
 };
 
-/**
- * DEPRECATED compat shape (GET /agents/:id/routines `routines`): a recurring reminder as the
- * clients built before unification read it. Removed once Thaali and Khisso read /reminders.
- */
-export type RoutineRecord = {
-  id: string;
-  agent_id: string;
-  title: string;
-  procedure: string;
-  /** Local time of day, HH:MM, in the box's zone. */
-  at: string;
-  /** Weekdays it runs on (mon..sun); null is every day. */
-  days: Weekday[] | null;
-  next_run_at: string;
-  last_run_at: string | null;
-  last_job_id: string | null;
-  active: boolean;
-  created_at: string;
-};
-
-/** DEPRECATED compat shape (GET /agents/:id/routines `reminders`): a one-shot reminder; see RoutineRecord. */
-export type LegacyReminderRecord = {
-  id: string;
-  agent_id: string;
-  job_id: string | null;
-  note: string;
-  run_at: string;
-};
-
 export type DwarProvider = "anthropic" | "gemini";
 
 export type DwarTextBlock = {

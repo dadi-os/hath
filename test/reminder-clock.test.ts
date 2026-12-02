@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cadenceLabel, nextRunAfter, parseDays, parseDuration, parseTimeOfDay, recurrenceKind, resolveAt, ReminderError } from "../src/runtime/reminders.js";
 import { recurrenceOf } from "../src/tools/hath/reminders.js";
-import { toLegacyReminderRecord, toReminderRecord, toRoutineRecord } from "../src/serialize.js";
+import { toReminderRecord } from "../src/serialize.js";
 import type { ReminderRow } from "../src/db/schema.js";
 import type { Recurrence } from "../src/types/domain.js";
 
@@ -125,27 +125,6 @@ const base: ReminderRow = {
   active: true,
   createdAt: new Date("2026-11-01T00:00:00Z"),
 };
-
-test("the compat routine shape is the one the apps read before unification", () => {
-  assert.deepEqual(toRoutineRecord(base), {
-    id: base.id,
-    agent_id: "finance-specialist",
-    title: "Morning money check",
-    procedure: "Read the pending charges.",
-    at: "07:30",
-    days: ["mon", "fri"],
-    next_run_at: "2026-12-04T12:30:00.000Z",
-    last_run_at: "2026-11-30T12:30:00.000Z",
-    last_job_id: "00000000-0000-4000-8000-0000000000aa",
-    active: true,
-    created_at: "2026-11-01T00:00:00.000Z",
-  });
-  const several = toRoutineRecord({ ...base, title: null, note: "Sprint\nthree times a day", recurrence: rec({ times: ["09:20", "13:10"] }), nextRunAt: new Date("2026-12-04T18:10:00Z") });
-  assert.equal(several.at, "13:10", "several times read as the next one");
-  assert.equal(several.title, "Sprint", "an untitled one reads as its note's first line");
-  const oneShot = { ...base, title: null, recurrence: null, jobId: "00000000-0000-4000-8000-0000000000bb" };
-  assert.deepEqual(toLegacyReminderRecord(oneShot), { id: base.id, agent_id: "finance-specialist", job_id: oneShot.jobId, note: base.note, run_at: "2026-12-04T12:30:00.000Z" });
-});
 
 test("the new reminder record carries the recurrence with its kind", () => {
   const record = toReminderRecord(base);
