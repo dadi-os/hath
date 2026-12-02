@@ -60,12 +60,16 @@ test("two concurrent messages to one agent serialize on its run lock", async (t)
   let active = 0;
   let overlap = false;
   const dwar = mockDwar({
-    agent: async () => {
+    agent: async (_request, signal) => {
       active += 1;
       if (active > 1) {
         overlap = true;
       }
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      // A call the loop cancels (a newer message from the requester preempts it) is no longer in flight.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 40);
+        signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
       active -= 1;
       return yieldTurn();
     },
