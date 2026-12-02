@@ -3,7 +3,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { listHumanMessages, markThreadRead } from "../db/messages.js";
-import { listRuns, loadRunEntries, loadRunRecords, requireRun } from "../db/runs.js";
 import { loadThreadPage, loadWorkPage } from "../db/timeline.js";
 import { agentLogs, agents, watches } from "../db/schema.js";
 import type { AgentRow, WatchRow } from "../db/schema.js";
@@ -26,8 +25,6 @@ import {
   sessionLogQuery,
   sessionParam,
   threadReadBody,
-  runParam,
-  runsQuery,
   threadQuery,
   workParam,
   workQuery,
@@ -166,37 +163,6 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
     await requireAgent(app.db, id);
     const page = await loadWorkPage(app.db, id, work_id, { limit: query.limit, ...(before !== undefined ? { before } : {}), now: Date.now() * 1000 });
     return { entries: page.entries, next_before: page.next_before, in_flight: page.running ? app.runtime.thoughts.current(id) : null };
-  });
-
-  // BRIDGE: removed once both apps read /thread (see tracked cleanup)
-  app.get("/agents/:id/runs", async (request) => {
-    const { id } = parse(idParam, request.params);
-    await requireAgent(app.db, id);
-    const query = parse(runsQuery, request.query);
-    const rows = await listRuns(app.db, id, {
-      limit: query.limit + 1,
-      ...(query.before_started_at !== undefined && query.before_id !== undefined
-        ? { before: { startedAt: new Date(query.before_started_at), id: query.before_id } }
-        : {}),
-    });
-    const page = rows.slice(0, query.limit);
-    const last = page.at(-1);
-    return {
-      runs: await loadRunRecords(app.db, id, page),
-      next_before:
-        rows.length > query.limit && last !== undefined
-          ? { started_at: last.startedAt.toISOString(), id: last.id }
-          : null,
-    };
-  });
-
-  // BRIDGE: removed once both apps read /thread (see tracked cleanup)
-  app.get("/agents/:id/runs/:run_id", async (request) => {
-    const { id, run_id } = parse(runParam, request.params);
-    await requireAgent(app.db, id);
-    const run = await requireRun(app.db, id, run_id);
-    const [record] = await loadRunRecords(app.db, id, [run]);
-    return { run: record, entries: await loadRunEntries(app.db, run), in_flight: run.endedAt === null ? app.runtime.thoughts.inFlight(id, run.id) : null };
   });
 
   app.post("/agents/:id/stop", async (request) => {

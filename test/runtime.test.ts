@@ -1596,8 +1596,8 @@ test("a run gets a row when it starts, ended_at when its passes finish, and the 
   const runtime = createRuntime({ db: handle.db, dwar, ghar: mockGhar(), nas: mockNas(), yaad: mockYaad(), config, log: silentLog });
   const seen: string[] = [];
   runtime.events.subscribe((event) => {
-    if (event.type === "run_started" || event.type === "run_ended") {
-      seen.push(`${event.type}:${event.agent_id}${event.type === "run_ended" ? `:${event.outcome}` : ""}`);
+    if (event.type === "work_changed") {
+      seen.push(`${event.type}:${event.agent_id}`);
     }
   });
   const okRun = runtime.enqueue(okId, null);
@@ -1616,6 +1616,7 @@ test("a run gets a row when it starts, ended_at when its passes finish, and the 
   assert.match(failRow?.error ?? "", /^run failed: dwar exploded/);
   assert.deepEqual(
     seen.sort(),
-    [`run_ended:${failId}:failed`, `run_ended:${okId}:yielded`, `run_started:${failId}`, `run_started:${okId}`].sort(),
+    [`work_changed:${failId}`, `work_changed:${okId}`].sort(),
+    "each agent's work sends one work_changed when it ends, the pending one folded into it",
   );
 });

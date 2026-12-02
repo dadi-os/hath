@@ -9,8 +9,6 @@ import type {
   LogRecord,
   MessageRecord,
   ReminderRecord,
-  RunEntry,
-  RunOutcome,
   ToolCallRecord,
   ToolCallResult,
   TurnEntry,
@@ -46,7 +44,6 @@ export function toLogRecord(row: AgentLogRow): LogRecord {
     agent_id: row.agentId,
     event: parseLogEvent(row.event),
     payload: row.payload,
-    run_id: row.runId,
     created_at: row.createdAt.toISOString(),
   };
 }
@@ -78,10 +75,10 @@ export function toReminderRecord(row: ReminderRow): ReminderRecord {
   };
 }
 
-/** The most characters of one tool result a work or run detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */
+/** The most characters of one tool result a work detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */
 export const TOOL_RESULT_MAX_CHARS = 8_000;
 
-/** Map a message row to the API record shared by run routes and tools. */
+/** Map a message row to the API record shared by the thread routes and tools. */
 export function toMessageRecord(row: MessageRow): MessageRecord {
   return {
     id: row.id,
@@ -92,45 +89,6 @@ export function toMessageRecord(row: MessageRow): MessageRecord {
     content: row.content,
     created_at: row.createdAt.toISOString(),
   };
-}
-
-/**
- * BRIDGE: removed once both apps read /thread (see tracked cleanup).
- * runOutcome derives where a run stands. `running` is a run still open; `failed` is an
- * `error` set; `waiting` is an ended run that left the agent's watch, a watch that began
- * during the run and is still standing (a watch is dropped when the awaited report or the
- * next run arrives, so only the latest run can be waiting); otherwise `yielded`.
- */
-export function runOutcome(
-  run: { startedAt: Date; endedAt: Date | null; error: string | null },
-  watchSince: Date | null,
-): RunOutcome {
-  if (run.endedAt === null) {
-    return "running";
-  }
-  if (run.error !== null) {
-    return "failed";
-  }
-  if (watchSince !== null && watchSince >= run.startedAt && watchSince <= run.endedAt) {
-    return "waiting";
-  }
-  return "yielded";
-}
-
-/**
- * BRIDGE: removed once both apps read /thread (see tracked cleanup).
- * isActivityTrimmed is true when an ended run has no activity rows and the agent's oldest
- * activity row is newer than the run's end: rows age out oldest first, so a run with
- * none that has nothing older around it lost them. An agent with no activity at all, or a
- * run with rows, is not trimmed.
- */
-export function isActivityTrimmed(args: { endedAt: Date | null; activityRows: number; oldestActivityAt: Date | null }): boolean {
-  return (
-    args.endedAt !== null &&
-    args.activityRows === 0 &&
-    args.oldestActivityAt !== null &&
-    args.oldestActivityAt.getTime() > args.endedAt.getTime()
-  );
 }
 
 /** toToolCallResult cuts a tool result's content to {@link TOOL_RESULT_MAX_CHARS}; `head` is its first characters and `chars` its full length. */
@@ -161,7 +119,7 @@ const thinkingBlock = z.object({ type: z.literal("thinking"), thinking: z.string
 const textBlock = z.object({ type: z.literal("text"), text: z.string() });
 const toolUseBlock = z.object({ type: z.literal("tool_use"), id: z.string(), name: z.string(), input: z.unknown() });
 
-/** A tool result row reduced for a work or run detail: its id and the cut result. */
+/** A tool result row reduced for a work detail: its id and the cut result. */
 export type ToolResultRow = { logId: string; result: ToolCallResult };
 
 /**
@@ -214,19 +172,4 @@ export function toTurnEntry(
     text: text.length > 0 ? text.join("\n\n") : null,
     calls,
   };
-}
-
-type Unordered<T> = T extends unknown ? Omit<T, "ord"> : never;
-
-/**
- * BRIDGE: removed once both apps read /thread (see tracked cleanup).
- * orderEntries merges a run's messages and turns into one timeline and numbers it from 0.
- * Entries sort by their time (millisecond ISO); ties keep the input order, so pass messages
- * in `seq` order and turns in log order: a message precedes a turn of the same millisecond,
- * messages by seq, turns by log time.
- */
-export function orderEntries(messages: Unordered<RunEntry>[], turns: Unordered<RunEntry>[]): RunEntry[] {
-  return [...messages, ...turns]
-    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
-    .map((entry, ord) => ({ ...entry, ord }) as RunEntry);
 }

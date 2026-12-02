@@ -30,7 +30,6 @@ export function deliverDeps(ctx: ToolContext): DeliverDeps {
     enqueue: ctx.enqueue,
     preempt: ctx.preempt,
     runOf: ctx.runOf,
-    ...(ctx.runActivity !== undefined ? { runActivity: ctx.runActivity } : {}),
     ...(ctx.work !== undefined ? { work: ctx.work } : {}),
   };
 }

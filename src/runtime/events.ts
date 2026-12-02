@@ -1,10 +1,10 @@
 /**
- * In-process pub/sub for runtime events (messages, runs, agent changes).
+ * In-process pub/sub for runtime events (messages, work, agent changes).
  * A listener that throws is logged and skipped, so a broken subscriber cannot take down a run.
  */
 
 import type { AgentIcon } from "../agent-icon.js";
-import type { AgentPresence, MessageKind, RunCounts } from "../types/domain.js";
+import type { AgentPresence, MessageKind } from "../types/domain.js";
 import type { RuntimeLog } from "./engine.js";
 
 export type RuntimeEvent =
@@ -21,21 +21,15 @@ export type RuntimeEvent =
     }
   /** Ankur read `agent_id`'s thread through `read_seq`, on any device. */
   | { type: "thread_read"; agent_id: string; read_seq: number; unread: number; at: string }
-  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). A run began: the agent took up an arrival (see engine.ts). */
-  | { type: "run_started"; agent_id: string; run_id: string; at: string }
-  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). A run ended; `outcome` is `waiting` (the agent watches a task or agent), `yielded`, or `failed`. */
-  | { type: "run_ended"; agent_id: string; run_id: string; outcome: "waiting" | "yielded" | "failed"; at: string }
   /** An agent's presence changed (see presence.ts); at most once a second per agent, only when it differs from the last sent. */
   | { type: "agent_presence"; agent_id: string; presence: AgentPresence; at: string }
   /**
    * A working agent's model call is thinking: `text` is the tail of the call's summarized thinking so
-   * far (see presence-feed.ts ThoughtFeed); `step` counts the run's model calls from 1. At most four a second per agent.
+   * far (see presence-feed.ts ThoughtFeed); `step` numbers the agent's model calls and never repeats while Hath runs. At most four a second per agent.
    */
   | {
       type: "agent_thought";
       agent_id: string;
-      /** BRIDGE: removed once both apps read /thread (see tracked cleanup). */
-      run_id: string;
       step: number;
       /** The tail of the step's thinking, one line, at most 280 characters. */
       text: string;
@@ -47,8 +41,6 @@ export type RuntimeEvent =
       reset?: true;
       at: string;
     }
-  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). A running run did more; sent at most once a second per run, with its current counts. */
-  | { type: "run_activity"; agent_id: string; run_id: string; counts: RunCounts }
   /** An agent's work changed (see work-feed.ts): clients refetch the thread's newest page and the open work block. */
   | { type: "work_changed"; agent_id: string; at: string }
   /** A router run began; `run_id` ties it to its `router_finished` or `router_failed`, and runs can overlap. */

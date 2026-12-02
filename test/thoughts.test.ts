@@ -29,34 +29,34 @@ test("a thought is the tail of the step's thinking on one line, cut at a word wi
   assert.match(tail, /^…start start /, "the cut falls on a word boundary");
 });
 
-test("thoughts go out leading and trailing at most once per interval, numbered by the wake's model calls", async () => {
+test("thoughts go out leading and trailing at most once per interval, numbered by the agent's model calls", async () => {
   const { thoughts, sent } = feed(40);
-  const first = thoughts.stepStarted("a", "wake-1");
+  const first = thoughts.stepStarted("a");
   thoughts.thinking(first, "Reading ");
   await tick(5);
   thoughts.thinking(first, "the page ");
   thoughts.thinking(first, "first.");
   assert.deepEqual(sent.map((event) => event.text), ["Reading"]);
   await tick(60);
-  assert.deepEqual(sent.map((event) => [event.agent_id, event.run_id, event.step, event.seq, event.text, event.thinking]), [
-    ["a", "wake-1", 1, 1, "Reading", "Reading "],
-    ["a", "wake-1", 1, 2, "Reading the page first.", "Reading the page first."],
+  assert.deepEqual(sent.map((event) => [event.agent_id, event.step, event.seq, event.text, event.thinking]), [
+    ["a", 1, 1, "Reading", "Reading "],
+    ["a", 1, 2, "Reading the page first.", "Reading the page first."],
   ]);
 
   thoughts.stepEnded(first);
-  const second = thoughts.stepStarted("a", "wake-1");
+  const second = thoughts.stepStarted("a");
   thoughts.thinking(second, "Next.");
   await tick(60);
   assert.deepEqual([sent.at(-1)?.step, sent.at(-1)?.seq, sent.at(-1)?.text], [2, 1, "Next."], "a new step counts seq from 1 again");
 
-  thoughts.runEnded("wake-1");
-  const fresh = thoughts.stepStarted("a", "wake-2");
-  assert.equal(fresh.step, 1);
+  const third = thoughts.stepStarted("a");
+  assert.equal(third.step, 3, "steps never repeat for an agent, whatever work they belong to");
+  assert.equal(thoughts.stepStarted("b").step, 1, "each agent counts its own");
 });
 
 test("a finished step sends no late thought, a cancelled call cannot end the next one, and a retry starts the text again", async () => {
   const { thoughts, sent } = feed(40);
-  const first = thoughts.stepStarted("a", "w");
+  const first = thoughts.stepStarted("a");
   thoughts.thinking(first, "one");
   await tick(5);
   thoughts.thinking(first, " two");
@@ -64,8 +64,8 @@ test("a finished step sends no late thought, a cancelled call cannot end the nex
   await tick(60);
   assert.deepEqual(sent.map((event) => event.text), ["one"]);
 
-  const cancelled = thoughts.stepStarted("a", "w");
-  const next = thoughts.stepStarted("a", "w");
+  const cancelled = thoughts.stepStarted("a");
+  const next = thoughts.stepStarted("a");
   thoughts.stepEnded(cancelled);
   thoughts.thinking(cancelled, "stale");
   thoughts.thinking(next, "fresh");
@@ -90,16 +90,16 @@ test("thoughts go out at most every 250 ms, and carry the step's newest 32 KB of
   assert.equal(newestBytes("short", THINKING_MAX_BYTES), "short");
 });
 
-test("a wake's step in flight is its whole thinking so far, and nothing once the step ends", () => {
+test("an agent's step in flight is its whole thinking so far, and nothing once the step ends", () => {
   const { thoughts } = feed(40);
-  assert.equal(thoughts.inFlight("a", "w"), null);
-  const step = thoughts.stepStarted("a", "w");
+  assert.equal(thoughts.current("a"), null);
+  const step = thoughts.stepStarted("a");
   thoughts.thinking(step, "Weighing ");
   thoughts.thinking(step, "the two dates.");
-  const held = thoughts.inFlight("a", "w");
+  const held = thoughts.current("a");
   assert.deepEqual([held?.step, held?.thinking], [1, "Weighing the two dates."]);
   assert.ok(Date.parse(held!.started_at) <= Date.now());
-  assert.equal(thoughts.inFlight("a", "other-wake"), null);
+  assert.equal(thoughts.current("b"), null);
   thoughts.stepEnded(step);
-  assert.equal(thoughts.inFlight("a", "w"), null, "the buffer goes with the step");
+  assert.equal(thoughts.current("a"), null, "the buffer goes with the step");
 });

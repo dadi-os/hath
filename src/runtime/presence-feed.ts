@@ -15,7 +15,7 @@ export const PRESENCE_INTERVAL_MS = 1000;
  * PresenceFeed coalesces touches per agent into one recompute per interval: the first touch starts
  * a timer, touches while it runs fold into it, and when it fires `load` computes the presence, which
  * is emitted when it changed. It touches agents itself on the runtime events that can change
- * presence; the engine touches it on each step and tool start.
+ * presence; the engine touches it when an agent's work starts and ends, and on each step and tool start.
  */
 export class PresenceFeed {
   private readonly timers = new Map<string, NodeJS.Timeout>();
@@ -64,8 +64,6 @@ export class PresenceFeed {
   /** The agents an event may change the presence of. */
   private touchedBy(event: RuntimeEvent): string[] {
     switch (event.type) {
-      case "run_started":
-      case "run_ended":
       case "agent_spawned":
       case "agent_modified":
         return [event.agent_id];
@@ -134,7 +132,6 @@ export function newestBytes(text: string, max: number): string {
 /** One agent's model call in flight, as its thoughts go out; the handle its hooks report through. */
 export type ThoughtStep = {
   agentId: string;
-  runId: string;
   step: number;
   startedAt: Date;
   /** The call's summarized thinking so far, the newest {@link THINKING_MAX_BYTES}. */
@@ -154,7 +151,7 @@ export type InFlightThought = { step: number; thinking: string; started_at: stri
  * thinking: at most one per agent per interval, leading and trailing, so the newest text goes out.
  * Each carries the step's whole thinking so far (`thinking`, its newest 32 KB), a tail of it for
  * older clients (`text`, see thoughtTail), and `seq` from 1 per step; the first after a retried
- * attempt carries `reset: true` and `seq` 1. `step` counts the run's model calls from 1. Only the
+ * attempt carries `reset: true` and `seq` 1. `step` numbers the agent's model calls from 1 and never repeats while Hath runs. Only the
  * call in flight is held, one buffer per agent, dropped when the call ends; its thinking is written
  * whole with its response row, as before. A call that ends drops its pending event, so a finished
  * step never sends a late thought.
@@ -162,7 +159,8 @@ export type InFlightThought = { step: number; thinking: string; started_at: stri
 export class ThoughtFeed {
   private readonly steps = new Map<string, ThoughtStep>();
   private readonly lastSent = new Map<string, number>();
-  private readonly runSteps = new Map<string, number>();
+  /** Each agent's model calls so far, so `step` never repeats for an agent while Hath runs. */
+  private readonly stepCounts = new Map<string, number>();
 
   constructor(
     private readonly events: EventBus,
@@ -170,18 +168,18 @@ export class ThoughtFeed {
   ) {}
 
   /**
-   * stepStarted begins `agentId`'s next model call in run `runId` and returns its handle; a call
+   * stepStarted begins `agentId`'s next model call and returns its handle; a call
    * still settling (one a preempt cancelled) no longer counts. Every other method acts only while
    * its handle is the agent's current call.
    */
-  stepStarted(agentId: string, runId: string): ThoughtStep {
+  stepStarted(agentId: string): ThoughtStep {
     const previous = this.steps.get(agentId);
     if (previous !== undefined) {
       this.stepEnded(previous);
     }
-    const number = (this.runSteps.get(runId) ?? 0) + 1;
-    this.runSteps.set(runId, number);
-    const step: ThoughtStep = { agentId, runId, step: number, startedAt: new Date(), thinking: "", seq: 0, reset: false, timer: undefined };
+    const number = (this.stepCounts.get(agentId) ?? 0) + 1;
+    this.stepCounts.set(agentId, number);
+    const step: ThoughtStep = { agentId, step: number, startedAt: new Date(), thinking: "", seq: 0, reset: false, timer: undefined };
     this.steps.set(agentId, step);
     return step;
   }
@@ -221,24 +219,10 @@ export class ThoughtFeed {
     }
   }
 
-  /** runEnded forgets a run's step count. */
-  runEnded(runId: string): void {
-    this.runSteps.delete(runId);
-  }
-
   /** current is the step `agentId` has in flight, or null when it has none (a work block's `in_flight`). */
   current(agentId: string): InFlightThought | null {
     const step = this.steps.get(agentId);
     return step === undefined ? null : { step: step.step, thinking: step.thinking, started_at: step.startedAt.toISOString() };
-  }
-
-  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). inFlight is the step `agentId` has in flight in run `runId`, or null when it has none. */
-  inFlight(agentId: string, runId: string): InFlightThought | null {
-    const step = this.steps.get(agentId);
-    if (step === undefined || step.runId !== runId) {
-      return null;
-    }
-    return { step: step.step, thinking: step.thinking, started_at: step.startedAt.toISOString() };
   }
 
   private emit(step: ThoughtStep): void {
@@ -256,7 +240,6 @@ export class ThoughtFeed {
     this.events.emit({
       type: "agent_thought",
       agent_id: step.agentId,
-      run_id: step.runId,
       step: step.step,
       text,
       thinking: step.thinking,

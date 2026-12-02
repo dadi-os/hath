@@ -43,9 +43,6 @@ export const logsQuery = z
   })
   .strict();
 
-/** BRIDGE: removed once both apps read /thread (see tracked cleanup). Path params for one of an agent's runs. */
-export const runParam = z.object({ id: agentIdSchema, run_id: z.string().uuid() }).strict();
-
 /** Path params for one of an agent's log rows. */
 export const logParam = z.object({ id: agentIdSchema, log_id: z.string().uuid() }).strict();
 
@@ -61,19 +58,6 @@ export const sessionLogQuery = z
     limit: z.coerce.number().int().positive().max(1000).default(200),
   })
   .strict();
-
-/** BRIDGE: removed once both apps read /thread (see tracked cleanup). Query of `GET /agents/:id/runs`: a page size and the keyset cursor `(before_started_at, before_id)`, given together. */
-export const runsQuery = z
-  .object({
-    limit: z.coerce.number().int().positive().max(100).default(20),
-    before_started_at: z.string().datetime({ offset: true }).optional(),
-    before_id: z.string().uuid().optional(),
-  })
-  .strict()
-  .refine((query) => (query.before_started_at === undefined) === (query.before_id === undefined), {
-    message: "before_started_at and before_id go together",
-    path: ["before_id"],
-  });
 
 /** Query of `GET /agents/:id/thread`: a page of `limit` thread messages (default 30, max 100) before the cursor `before`. */
 export const threadQuery = z

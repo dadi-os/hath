@@ -83,17 +83,16 @@ test("a throwing listener is logged and does not block others or the emitter", (
   });
   assert.doesNotThrow(() => {
     bus.emit({
-      type: "run_started",
+      type: "work_changed",
       agent_id: randomUUID(),
-      run_id: randomUUID(),
       at: new Date().toISOString(),
     });
   });
   assert.equal(seen.length, 1);
-  assert.equal(seen[0]?.type, "run_started");
+  assert.equal(seen[0]?.type, "work_changed");
   assert.deepEqual(errors, [
     {
-      obj: { event: "run_started", error: "subscriber blew up" },
+      obj: { event: "work_changed", error: "subscriber blew up" },
       msg: "runtime event listener failed",
     },
   ]);
@@ -253,39 +252,6 @@ test("deliverAgentMessage of a reminder firing opens a run and stamps the messag
   assert.deepEqual([(seen[0] as { kind?: string }).kind], ["reminder"]);
   const logs = await handle.db.select().from(agentLogs);
   assert.equal(logs.length, 0);
-});
-
-test("run_ended is emitted as failed when the run throws", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const workerId = await insertAgent(handle.db, {
-    name: "thread",
-    systemPrompt: "do the job",
-  });
-  const dwar = mockDwar({
-    agent: async () => {
-      throw new Error("dwar exploded");
-    },
-  });
-  const runtime = createRuntime({
-    db: handle.db,
-    dwar,
-    yaad: mockYaad(),
-    ghar: mockGhar(), nas: mockNas(),
-    config,
-    log: silentLog,
-  });
-  const finished: RuntimeEvent[] = [];
-  runtime.events.subscribe((event) => {
-    if (event.type === "run_ended") {
-      finished.push(event);
-    }
-  });
-  runtime.enqueue(workerId, null);
-  await runtime.waitUntilIdle();
-  assert.equal(finished.length, 1);
-  if (finished[0]?.type === "run_ended") {
-    assert.deepEqual([finished[0].agent_id, finished[0].outcome], [workerId, "failed"]);
-  }
 });
 
 test("GET /agents includes running and it flips true while the agent has a run in progress", async () => {

@@ -140,7 +140,6 @@ test("the presence feed coalesces touches, follows the runtime events, and sends
   feed.start();
 
   current.set("a", presence("working", "Thinking"));
-  bus.emit({ type: "run_started", agent_id: "a", run_id: "r1", at: at.toISOString() });
   feed.touch("a");
   feed.touch("a");
   bus.emit({ type: "message", agent_id: "b", from_agent_id: "a", to_agent_id: "b", content: "hi", seq: 1, at: at.toISOString() });
@@ -159,7 +158,7 @@ test("the presence feed coalesces touches, follows the runtime events, and sends
   assert.equal(sent.length, 2, "an unchanged presence is not sent again");
 
   current.set("a", presence("waiting", "Waiting on a browser helper"));
-  bus.emit({ type: "run_ended", agent_id: "a", run_id: "r1", outcome: "waiting", at: at.toISOString() });
+  feed.touch("a");
   await tick(60);
   assert.equal(sent.at(-1)?.presence.activity, "Waiting on a browser helper");
 
@@ -170,7 +169,7 @@ test("the presence feed coalesces touches, follows the runtime events, and sends
 
   bus.emit({ type: "schedules_changed", at: at.toISOString() });
   feed.close();
-  bus.emit({ type: "run_started", agent_id: "a", run_id: "r1", at: at.toISOString() });
+  bus.emit({ type: "agent_modified", agent_id: "a", name: "a", active: true, icon: "brain", at: at.toISOString() });
   await tick(60);
   assert.deepEqual(loads, ["a"]);
 });

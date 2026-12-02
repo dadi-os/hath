@@ -101,8 +101,6 @@ export type LogRecord = {
   agent_id: string | null;
   event: LogEvent;
   payload: Record<string, unknown>;
-  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). The run the row belongs to; null for the router and rows from before run ids. */
-  run_id: string | null;
   created_at: string;
 };
 
@@ -355,34 +353,6 @@ export type ThreadItem = { type: "message"; message: MessageRecord } | WorkItem;
 
 /** One entry of a work block's detail: a model turn, or a message that reached the agent and is no thread message. */
 export type WorkEntry = TurnEntry | { ord: number; at: string; type: "message"; message: MessageRecord };
-
-/** BRIDGE: removed once both apps read /thread (see tracked cleanup). Where a run stands, derived and never stored (see `runOutcome` in serialize.ts). */
-export type RunOutcome = "running" | "waiting" | "yielded" | "failed";
-
-/** BRIDGE: removed once both apps read /thread (see tracked cleanup) */
-export type RunUsage = WorkUsage;
-
-/** BRIDGE: removed once both apps read /thread (see tracked cleanup). One run as `GET /agents/:id/runs` lists it and `GET /agents/:id/runs/:run_id` opens it. */
-export type RunRecord = {
-  id: string;
-  agent_id: string;
-  started_at: string;
-  ended_at: string | null;
-  outcome: RunOutcome;
-  error: string | null;
-  usage: RunUsage;
-  counts: RunCounts;
-  /** True when the run ended with no activity rows and the agent's oldest activity row is newer than it: the activity aged out. */
-  activity_trimmed: boolean;
-};
-
-/** BRIDGE: removed once both apps read /thread (see tracked cleanup). A run's counts: its tool calls, the messages it sent, the messages it received. */
-export type RunCounts = { tool_calls: number; messages_sent: number; messages_received: number };
-
-/** BRIDGE: removed once both apps read /thread (see tracked cleanup). One entry of a run's timeline: a message the agent received or sent, or one model turn. */
-export type RunEntry =
-  | { ord: number; at: string; type: "message"; direction: "sent" | "received"; message: MessageRecord }
-  | TurnEntry;
 
 /** The tool that sends a message: every agent's voice, and the router's. */
 export const SEND_MESSAGE = "send_message";
