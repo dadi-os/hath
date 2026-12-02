@@ -160,7 +160,7 @@ export type Recurrence = {
   max_runs: number | null;
 };
 
-/** Why remind_me refused a call; logged on the tool result as `code`. */
+/** Why a reminder tool refused a call; logged on the tool result as `code`. */
 export type ReminderErrorCode =
   | "invalid_request"
   | "invalid_when"

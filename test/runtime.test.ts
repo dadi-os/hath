@@ -488,14 +488,14 @@ test("send_message refuses itself as a recipient, and an unknown tool is an erro
     config,
     log: silentLog,
   });
-  const legacy = await executeTool(runtime.toolContext(callerId), {
+  const unknown = await executeTool(runtime.toolContext(callerId), {
     type: "tool_use",
     id: "sm-peer",
     name: "queue_message",
     input: { to: peerId, content: "hello" },
   });
-  assert.equal(legacy.isError, true);
-  assert.match(legacy.content, /unknown tool/);
+  assert.equal(unknown.isError, true);
+  assert.match(unknown.content, /^unknown tool: queue_message; the tools you hold are spawn_agent, .*set_reminder, list_reminders, cancel_reminder, .*send_message.*, yield$/, "an unknown tool names the ones the agent holds");
   const toSelf = await executeTool(runtime.toolContext(callerId), {
     type: "tool_use",
     id: "sm-self",
@@ -519,7 +519,7 @@ test("an agent's tools are the whole registry and the loop tools, with no grants
     transcript: new TranscriptStore(),
   });
   const names = ctx.tools.map((tool) => tool.name);
-  for (const held of [SEND_MESSAGE, LIST_AGENTS, "yield", "recall_memory", "ingest_memory", "steer_browser", "stop_task", "my_activity", "remind_me"]) {
+  for (const held of [SEND_MESSAGE, LIST_AGENTS, "yield", "recall_memory", "ingest_memory", "steer_browser", "stop_task", "my_activity", "set_reminder", "list_reminders", "cancel_reminder"]) {
     assert.ok(names.includes(held), held);
   }
   for (const gone of ["steer_work", "queue_message", "schedule_message"]) {
@@ -585,7 +585,9 @@ test("spawn_agent requires system_prompt and a catalogue icon, and the child hol
       "get_messages",
       "web_search",
       "web_fetch",
-      "remind_me",
+      "set_reminder",
+    "list_reminders",
+    "cancel_reminder",
       "my_activity",
       "steer_browser",
       "steer_terminal",
@@ -883,7 +885,7 @@ test("an edit built from get_agent's prompt changes only the edited text", async
   assert.equal(row?.systemPrompt, edited);
 });
 
-test("as Dadi, remind_me fails without writing a row", async () => {
+test("as Dadi, set_reminder fails without writing a row", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const targetId = await insertAgent(handle.db, {
     name: "sched-target",
@@ -902,7 +904,7 @@ test("as Dadi, remind_me fails without writing a row", async () => {
   const result = await executeTool(runtime.toolContext(null, "agent"), {
     type: "tool_use",
     id: "dadi-sched",
-    name: "remind_me",
+    name: "set_reminder",
     input: { title: "later", note: `check on ${targetId}`, every: { at: "07:00" } },
   });
   assert.equal(result.isError, true);
@@ -972,7 +974,9 @@ test("an agent holds the whole registry in a fixed order, and list_agents among 
     "get_messages",
     "web_search",
     "web_fetch",
-    "remind_me",
+    "set_reminder",
+    "list_reminders",
+    "cancel_reminder",
     "my_activity",
     "steer_browser",
     "steer_terminal",

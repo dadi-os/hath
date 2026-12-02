@@ -27,7 +27,7 @@ export const MIN_INTERVAL_MINUTES = 5;
 /** How far ahead one reminder may be set: a year. */
 export const MAX_AHEAD_MS = 366 * 24 * 3_600_000;
 
-/** A remind_me call that cannot be done: `code` is stable for logs, the message teaches the right call. */
+/** A reminder tool call that cannot be done: `code` is stable for logs, the message teaches the right call. */
 export class ReminderError extends Error {
   constructor(
     readonly code: ReminderErrorCode,

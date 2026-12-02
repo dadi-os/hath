@@ -4,12 +4,10 @@ import { eq } from "drizzle-orm";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
 import { jobs, messages, reminders } from "../src/db/schema.js";
-import { createRuntime } from "../src/runtime/engine.js";
-import { deliverUserMessage } from "../src/runtime/deliver.js";
 import { executeTool } from "../src/runtime/tools.js";
-import { remindMe } from "../src/tools/hath/reminders.js";
 import type { DwarChatRequest } from "../src/types/domain.js";
-import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, silentLog, testConfig } from "./helpers.js";
+import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, testConfig } from "./helpers.js";
+import { openedJob, toolCall, turnTexts, yieldingRuntime } from "./reminder-helpers.js";
 
 const config = testConfig();
 const handle = await openTestDb();
@@ -22,140 +20,11 @@ after(async () => {
   await handle.close();
 });
 
-function harness(work?: (request: DwarChatRequest) => void) {
-  const dwar = mockDwar({
-    agent: (request) => {
-      work?.(request);
-      return { provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
-    },
-  });
-  const runtime = createRuntime({ db: handle.db, dwar, yaad: mockYaad(), ghar: mockGhar(), nas: mockNas(), config, log: silentLog });
-  return { runtime, dwar };
-}
-
-/** The text of every user turn of a request, one per entry. */
-function turnTexts(request: DwarChatRequest): string[] {
-  return request.messages.map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)));
-}
-
-const call = (name: string, input: unknown) => ({ type: "tool_use" as const, id: `${name}-1`, name, input });
-
-/** An agent with an open job Ankur gave it, and a tool context on that job. */
-async function inJob(runtime: ReturnType<typeof harness>["runtime"], agentId: string) {
-  await deliverUserMessage(runtime.deliver, agentId, "remind me later");
-  await runtime.waitUntilIdle();
-  const [job] = await handle.db.select().from(jobs).where(eq(jobs.agentId, agentId));
-  return { job: job!, ctx: { ...runtime.toolContext(agentId), jobId: job!.id } };
-}
-
-test("remind_me needs one parameter for 'in 10 minutes', and continues the job it was set in", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
-  const { runtime } = harness();
-  const { job, ctx } = await inJob(runtime, agentId);
-
-  const set = await executeTool(ctx, call("remind_me", { in: "10m", note: "check the reply" }));
-  assert.equal(set.isError, false, set.content);
-  const result = JSON.parse(set.content);
-  assert.equal(result.cadence, "once");
-  assert.equal(result.job, `continues job #${job.openedSeq}`);
-  assert.match(result.next_run, /\(in 10m\)$/);
-  const [row] = await handle.db.select().from(reminders).where(eq(reminders.agentId, agentId));
-  assert.equal(row?.jobId, job.id);
-  assert.ok(Math.abs(row!.nextRunAt.getTime() - (Date.now() + 600_000)) < 5_000);
-  await runtime.waitUntilIdle();
-});
-
-test("remind_me refuses what it cannot read, and the error teaches the right call", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
-  const { runtime } = harness();
-  const ctx = runtime.toolContext(agentId);
-  const refused = async (input: unknown, pattern: RegExp) => {
-    const result = await executeTool(ctx, call("remind_me", input));
-    assert.equal(result.isError, true, JSON.stringify(input));
-    assert.match(result.content, pattern);
-  };
-  await refused({ note: "x" }, /say when: in \("10m"/);
-  await refused({ in: "10m" }, /note is needed for a new reminder/);
-  await refused({ in: "10m", at: "18:00", note: "x" }, /give in or at, not both/);
-  await refused({ at: "6pm", note: "x" }, /is not a time: write "HH:MM"/);
-  await refused({ at: "2020-01-01T00:00:00Z", note: "x" }, /has already passed/);
-  await refused({ every: { days: "weekdays" }, note: "x" }, /every needs at/);
-  await refused({ in: "10m", note: "x", job: "continue" }, /job "continue" needs a job/);
-  await refused({ id: "00000000-0000-4000-8000-000000000999", in: "5m" }, /you have no reminder .*"action": "list"/);
-  await refused({ action: "list", in: "5m" }, /action "list" does not take in/);
-  await refused({ action: "cancel" }, /exactly one of id, title or title_prefix/);
-  await refused({ in: "10m", note: "x", to: "someone" }, /Unrecognized key/);
-  assert.equal((await handle.db.select().from(reminders)).length, 0);
-});
-
-test("a one-shot outside any job opens a fresh job; a recurring one with a title is set, changed and snoozed by that title", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
-  const { runtime } = harness();
-  const ctx = runtime.toolContext(agentId);
-
-  const lone = JSON.parse((await executeTool(ctx, call("remind_me", { at: "23:59", note: "night check" }))).content);
-  assert.equal(lone.job, "opens a fresh job");
-
-  const triage = await executeTool(ctx, call("remind_me", { title: "Email triage", every: { days: "weekdays", at: "08:00" }, note: "Run email triage: read the inbox, file, flag." }));
-  assert.equal(triage.isError, false, triage.content);
-  assert.equal(JSON.parse(triage.content).cadence, "weekdays 8:00 AM");
-  assert.equal(JSON.parse(triage.content).job, "opens a fresh job each run");
-  const changed = JSON.parse((await executeTool(ctx, call("remind_me", { title: "Email triage", every: { days: "weekdays", at: "08:15" } }))).content);
-  assert.equal(changed.changed, true);
-  const rows = await handle.db.select().from(reminders).where(eq(reminders.title, "Email triage"));
-  assert.equal(rows.length, 1, "the same title changes it");
-  assert.equal(rows[0]?.note, "Run email triage: read the inbox, file, flag.", "a change without a note keeps it");
-  assert.deepEqual(rows[0]?.recurrence?.times, ["08:15"]);
-
-  const refusedSnooze = await executeTool(ctx, call("remind_me", { action: "snooze", title: "Email triage", every: { at: "09:00" } }));
-  assert.match(refusedSnooze.content, /action "snooze" does not take every/);
-  const snoozed = JSON.parse((await executeTool(ctx, call("remind_me", { action: "snooze", title: "Email triage", in: "30m" }))).content);
-  assert.match(snoozed.next_run, /\(in 30m\)$/);
-  const [after] = await handle.db.select().from(reminders).where(eq(reminders.title, "Email triage"));
-  assert.deepEqual(after?.recurrence?.times, ["08:15"], "a snooze moves only the next run");
-
-  const listed = JSON.parse((await executeTool(ctx, call("remind_me", { action: "list" }))).content);
-  assert.equal(listed.reminders.length, 2);
-  await runtime.waitUntilIdle();
-});
-
-test("cancel ends a cadence by title, a family by prefix, and only the caller's own", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
-  const otherId = await insertAgent(handle.db, { id: "other-agent", systemPrompt: "agent" });
-  const { runtime } = harness();
-  const ctx = runtime.toolContext(agentId);
-  for (const time of ["08:15", "11:30", "14:30"]) {
-    await executeTool(ctx, call("remind_me", { title: `x-post-${time.replace(":", "")}`, every: { at: time }, note: `Post the ${time} item.` }));
-  }
-  await executeTool(ctx, call("remind_me", { title: "once", in: "1h", note: "x" }));
-  assert.equal((await executeTool(runtime.toolContext(otherId), call("remind_me", { action: "cancel", title: "once" }))).isError, true, "not another's");
-  assert.equal((await executeTool(ctx, call("remind_me", { action: "cancel", title: "once", id: "00000000-0000-4000-8000-000000000001" }))).isError, true, "exactly one selector");
-
-  const family = JSON.parse((await executeTool(ctx, call("remind_me", { action: "cancel", title_prefix: "x-post-" }))).content);
-  assert.equal(family.cancelled.length, 3);
-  const once = await executeTool(ctx, call("remind_me", { action: "cancel", title: "once" }));
-  assert.equal(once.isError, false, once.content);
-  const rows = await handle.db.select().from(reminders).where(eq(reminders.agentId, agentId));
-  assert.equal(rows.length, 3, "a cancelled one-shot is gone, a cancelled cadence stays inactive");
-  assert.ok(rows.every((row) => !row.active));
-
-  const revived = JSON.parse((await executeTool(ctx, call("remind_me", { title: "x-post-0815" }))).content);
-  assert.equal(revived.changed, true);
-  const [back] = await handle.db.select().from(reminders).where(eq(reminders.title, "x-post-0815"));
-  assert.equal(back?.active, true, "remind_me with its title starts it again");
-  assert.ok(back!.nextRunAt.getTime() > Date.now());
-  await runtime.waitUntilIdle();
-});
-
 test("a due cadence opens a fresh job with no requester, shows its note, and closes its previous run", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "duty-runner", systemPrompt: "runner" });
   const requests: DwarChatRequest[] = [];
-  const { runtime } = harness((request) => requests.push(structuredClone(request)));
+  const runtime = yieldingRuntime(handle.db, config, (request) => requests.push(structuredClone(request)));
   const [reminder] = await handle.db
     .insert(reminders)
     .values({
@@ -198,7 +67,7 @@ test("a due cadence opens a fresh job with no requester, shows its note, and clo
 test("a missed run fires once after an outage, and max_runs ends a cadence", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "duty-runner", systemPrompt: "runner" });
-  const { runtime } = harness();
+  const runtime = yieldingRuntime(handle.db, config);
   const anchor = new Date(Date.now() - 7 * 3_600_000 - 60_000);
   await handle.db.insert(reminders).values({
     id: "00000000-0000-4000-8000-0000000000a2",
@@ -228,9 +97,9 @@ test("a one-shot fires into its job once and reopens a done job; a stopped job's
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
   const requests: DwarChatRequest[] = [];
-  const { runtime } = harness((request) => requests.push(structuredClone(request)));
-  const { job, ctx } = await inJob(runtime, agentId);
-  const set = await executeTool(ctx, call("remind_me", { at: new Date(Date.now() + 3_600_000).toISOString(), note: "call mom" }));
+  const runtime = yieldingRuntime(handle.db, config, (request) => requests.push(structuredClone(request)));
+  const { job, ctx } = await openedJob(runtime, handle.db, agentId);
+  const set = await executeTool(ctx, toolCall("set_reminder", { at: new Date(Date.now() + 3_600_000).toISOString(), note: "call mom" }));
   assert.equal(set.isError, false, set.content);
   await handle.db.update(jobs).set({ state: "done" }).where(eq(jobs.id, job.id));
 
@@ -243,7 +112,7 @@ test("a one-shot fires into its job once and reopens a done job; a stopped job's
   assert.match(texts, new RegExp(`\\[Wake\\] your reminder · job #${job.openedSeq} \\(continues\\)`));
   assert.match(texts, /\[Reminder\] call mom/);
 
-  await executeTool(ctx, call("remind_me", { in: "5m", note: "never" }));
+  await executeTool(ctx, toolCall("set_reminder", { in: "5m", note: "never" }));
   await handle.db.update(jobs).set({ state: "stopped", stoppedAt: new Date(), stoppedBy: "ankur" }).where(eq(jobs.id, job.id));
   const before = (await handle.db.select().from(messages)).length;
   await runtime.scheduler.tick(new Date(Date.now() + 600_000));
@@ -255,11 +124,11 @@ test("a one-shot fires into its job once and reopens a done job; a stopped job's
 test("GET /agents/:id/reminders lists one-shots and cadences next run first, and DELETE /reminders/:id cancels as Ankur", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
-  const { runtime } = harness();
+  const runtime = yieldingRuntime(handle.db, config);
   const app = await buildApp(config, { db: handle.db, sql: handle.sql, dwar: mockDwar({}), yaad: mockYaad(), ghar: mockGhar(), nas: mockNas(), runtime });
-  const { job, ctx } = await inJob(runtime, agentId);
-  const cadence = JSON.parse((await executeTool(ctx, call("remind_me", { title: "Weekly", every: { days: ["sun"], at: "13:00" }, note: "Do it." }))).content);
-  const once = JSON.parse((await executeTool(ctx, call("remind_me", { in: "2h", note: "check back" }))).content);
+  const { job, ctx } = await openedJob(runtime, handle.db, agentId);
+  const cadence = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { title: "Weekly", every: { days: ["sun"], at: "13:00" }, note: "Do it." }))).content);
+  const once = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { in: "2h", note: "check back" }))).content);
 
   const list = (await app.inject({ method: "GET", url: `/agents/${agentId}/reminders` })).json();
   assert.deepEqual(list.reminders.map((row: { id: string }) => row.id), [once.id, cadence.id], "next run first");
@@ -277,18 +146,12 @@ test("GET /agents/:id/reminders lists one-shots and cadences next run first, and
   await app.close();
 });
 
-test("remind_me's schema is the agent's manual: one tool with an action, when, note, title, id and job, and every's fields", () => {
-  const schema = remindMe.inputSchema as { properties: Record<string, { properties?: object }> };
-  assert.deepEqual(Object.keys(schema.properties).sort(), ["action", "agent_id", "at", "every", "id", "in", "include_ended", "job", "note", "title", "title_prefix"]);
-  assert.deepEqual(Object.keys(schema.properties.every!.properties!).sort(), ["at", "days", "interval", "max_runs"]);
-});
-
 test("a one-shot set outside any job wakes the agent in a fresh job with its note", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
   const requests: DwarChatRequest[] = [];
-  const { runtime } = harness((request) => requests.push(structuredClone(request)));
-  const set = await executeTool(runtime.toolContext(agentId), call("remind_me", { in: "5m", note: "Read the class page." }));
+  const runtime = yieldingRuntime(handle.db, config, (request) => requests.push(structuredClone(request)));
+  const set = await executeTool(runtime.toolContext(agentId), toolCall("set_reminder", { in: "5m", note: "Read the class page." }));
   assert.equal(JSON.parse(set.content).job, "opens a fresh job");
   await runtime.scheduler.tick(new Date(Date.now() + 600_000));
   await runtime.waitUntilIdle();
@@ -298,19 +161,3 @@ test("a one-shot set outside any job wakes the agent in a fresh job with its not
   assert.equal((await handle.db.select().from(reminders)).length, 0);
 });
 
-test("a new reminder with the same note as an active one is refused and names it, so one duty stays one reminder", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
-  const { runtime } = harness();
-  const ctx = runtime.toolContext(agentId);
-  const first = JSON.parse((await executeTool(ctx, call("remind_me", { title: "x-replies", every: { at: "09:30" }, note: "Reply session." }))).content);
-  const twin = await executeTool(ctx, call("remind_me", { title: "x-replies-1330", every: { at: "13:30" }, note: "Reply session." }));
-  assert.equal(twin.isError, true);
-  assert.match(twin.content, new RegExp(`you already have this note as "x-replies" \\(${first.id}, daily 9:30 AM\\); change that one`));
-  assert.equal(twin.audit.code, "duplicate");
-  const widened = await executeTool(ctx, call("remind_me", { title: "x-replies", every: { at: ["09:30", "13:30"] } }));
-  assert.equal(JSON.parse(widened.content).cadence, "daily 9:30 AM, 1:30 PM");
-  await executeTool(ctx, call("remind_me", { action: "cancel", title: "x-replies" }));
-  assert.equal((await executeTool(ctx, call("remind_me", { title: "again", every: { at: "10:00" }, note: "Reply session." }))).isError, false, "a cancelled one does not block");
-  await runtime.waitUntilIdle();
-});

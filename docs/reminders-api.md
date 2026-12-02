@@ -1,6 +1,6 @@
 # Reminders
 
-A **reminder** is an agent's own later wake, one-shot or recurring. Agents set, change, list and cancel them with one tool, `remind_me`; the apps read them with `GET /agents/:id/reminders`.
+A **reminder** is an agent's own later wake, one-shot or recurring. Agents set and change them with `set_reminder`, read them with `list_reminders` and end them with `cancel_reminder`; the apps read them with `GET /agents/:id/reminders`.
 
 ## Model
 
@@ -23,9 +23,9 @@ Table `reminders`:
 
 **Why these options.** Agents keep one duty at several times a day (one note, several `times`), weekly checks (`days`), and short chains of retries while a helper or mailbox is busy (`interval` with `max_runs`). One-shots continue the job they were set in; standing duties open a fresh job each run. Titles let an agent change or cancel a duty, and a title prefix cancels a family (`x-post-`). Checks that many agents run at one minute compete for helpers, so each duty gets its own minute rather than a random spread.
 
-## The agent tool: `remind_me`
+## The agent tools
 
-One tool, `action` = `set` (default) | `snooze` | `list` | `cancel`.
+`set_reminder` sets a reminder, or changes the one its title names (only what is given changes; `in` or `at` alone moves its next run; a cancelled cadence is set again):
 
 | field | |
 | --- | --- |
@@ -33,15 +33,16 @@ One tool, `action` = `set` (default) | `snooze` | `list` | `cancel`.
 | `in` | delay: `"10m"`, `"2h"`, `"1h30m"`, `"1d"`, `"1w"` or minutes |
 | `at` | `"18:00"` (next such local time), `"2026-12-02T08:00"` (local), or ISO 8601 with offset |
 | `every` | `{at: "08:00" \| ["09:20", "13:10", "19:40"], days: "weekdays" \| "weekends" \| [mon..sun], interval: "20m", max_runs: 3}` (at or interval, not both) |
-| `title` | handle; the same title changes it, or sets a cancelled cadence again |
-| `id` | target an existing reminder |
+| `title` | handle, unique per agent |
 | `job` | `continue` \| `fresh`; default continue for a one-shot set inside a job, fresh otherwise |
-| `title_prefix` | cancel a family |
-| `agent_id`, `include_ended` | list |
 
-Examples: `{in: "10m", note}` · `{at: "18:00", note}` · `{title: "Email triage", every: {days: "weekdays", at: "08:00"}, note}` · `{title: "reddit-sprint", every: {at: ["09:20", "13:10", "19:40"]}, note}` · `{title: "Code mail", every: {interval: "20m", max_runs: 3}, job: "continue", note}` · `{action: "snooze", title: "Email triage", in: "30m"}` · `{action: "cancel", title_prefix: "x-post-"}` · `{action: "list"}`.
+Examples: `{in: "10m", note}` · `{at: "18:00", note}` · `{title: "Email triage", every: {days: "weekdays", at: "08:00"}, note}` · `{title: "reddit-sprint", every: {at: ["09:20", "13:10", "19:40"]}, note}` · `{title: "Code mail", every: {interval: "20m", max_runs: 3}, job: "continue", note}` · `{title: "Email triage", in: "30m"}` (move its next run) · `{in: "5m", note}` right after a one-shot fired (it is gone once it fires). Returns `{id, title, cadence, next_run: "Wed Dec 2 8:00 AM (in 15h 20m)", next_run_at: "2026-12-02T08:00:00-05:00", job, changed}`. A new reminder whose note one of the agent's active reminders already has is refused (`duplicate`), naming it.
 
-Set returns `{id, title, cadence, next_run: "Wed Dec 2 8:00 AM (in 15h 20m)", next_run_at: "2026-12-02T08:00:00-05:00", job, changed}`. A refusal carries a stable `code` in the tool_result log row (`invalid_request`, `invalid_when`, `invalid_cadence`, `missing_when`, `missing_note`, `time_passed`, `too_far`, `no_job`, `reminder_not_found`, `title_taken`, `duplicate`) and a message that names the right call.
+`list_reminders {agent_id?, include_ended?}` returns `{agent_id, now, reminders: [{id, title, note, cadence, next_run, next_run_at, job, runs, last_run}]}`, soonest first; another agent's are readable.
+
+`cancel_reminder {id | title | title_prefix}` (exactly one) ends the caller's own: a one-shot is deleted, a cadence goes inactive. Returns `{cancelled: [{id, title, cadence}]}`.
+
+A refusal carries a stable `code` in the tool_result log row (`invalid_request`, `invalid_when`, `invalid_cadence`, `missing_when`, `missing_note`, `time_passed`, `too_far`, `no_job`, `reminder_not_found`, `title_taken`, `duplicate`) and a message that names the right call; a parameter a tool does not take is refused by its strict schema.
 
 ## HTTP API
 
@@ -72,6 +73,6 @@ type Reminder = {
 
 `DELETE /reminders/:id` → `{ cancelled: true, reminder_id }` (deletes, as Ankur; any kind); `404 not_found`.
 
-SSE `schedules_changed {at}` fires when a reminder is set, changed, snoozed, cancelled or fired.
+SSE `schedules_changed {at}` fires when a reminder is set, changed, cancelled or fired.
 
 A firing's wake is `reason: {kind: "schedule", ref: <reminder id>}`; clients name it by the reminder's title, or "Reminder" when it has none or no longer exists.

@@ -19,7 +19,7 @@ import {
   SEND_MESSAGE,
   YIELD,
 } from "../types/domain.js";
-import { agentRegistryTool } from "./tool-set.js";
+import { agentRegistryTool, agentTools } from "./tool-set.js";
 import {
   fail,
   ok,
@@ -198,7 +198,7 @@ async function dispatchTool(
     }
     const definition = agentRegistryTool(call.name);
     if (!definition) {
-      return fail(`unknown tool: ${call.name}`);
+      return fail(`unknown tool: ${call.name}; the tools you hold are ${agentTools().map((tool) => tool.name).join(", ")}`);
     }
     if (ctx.callerId !== null) {
       await requireActiveAgent(ctx.db, ctx.callerId);

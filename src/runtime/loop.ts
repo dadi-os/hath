@@ -6,7 +6,7 @@
 import type { DwarChatRequest, DwarChatResponse, DwarToolUseBlock } from "../types/domain.js";
 import { INGEST_MEMORY, SEND_MESSAGE } from "../types/domain.js";
 import { editFile, writeFile } from "../tools/files/files.js";
-import { remindMe } from "../tools/hath/reminders.js";
+import { cancelReminder, setReminder } from "../tools/hath/reminders.js";
 import type { ToolExecResult } from "../tools/shared.js";
 import { steerBrowser, steerTerminal, stopTask } from "../tools/helper/tasks.js";
 import type { Interrupts } from "./interrupts.js";
@@ -131,7 +131,7 @@ async function endsOnItsOwn(deps: AgentLoopDeps, outcomes: { call: DwarToolUseBl
 }
 
 /** The tools a turn may call beside its send_message and still end the run: they record what the message reports. */
-const SAVES = new Set<string>([INGEST_MEMORY, writeFile.name, editFile.name, remindMe.name, stopTask.name]);
+const SAVES = new Set<string>([INGEST_MEMORY, writeFile.name, editFile.name, setReminder.name, cancelReminder.name, stopTask.name]);
 
 /** The tools that start or steer a helper task, whose result wakes the agent for its next step. */
 const HELPER_STEERS = new Set([steerBrowser.name, steerTerminal.name]);
