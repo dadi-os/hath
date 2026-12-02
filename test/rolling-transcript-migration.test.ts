@@ -35,7 +35,7 @@ test("0038 turns old firings into titled reminder messages, stamps Ankur's repli
       await tx.unsafe(`CREATE TABLE agent_logs (id uuid PRIMARY KEY, job_id uuid, wake_id uuid)`);
       await tx.unsafe(`CREATE TABLE agent_activity (id uuid PRIMARY KEY, job_id uuid)`);
       await tx.unsafe(`CREATE TABLE helper_steers (task text PRIMARY KEY, job_id uuid)`);
-      await tx.unsafe(`CREATE TABLE reminders (id uuid PRIMARY KEY, title text, note text NOT NULL, job_id uuid, last_job_id uuid)`);
+      await tx.unsafe(`CREATE TABLE reminders (id uuid PRIMARY KEY, title text, note text NOT NULL, job_id uuid CONSTRAINT reminders_job_id_jobs_id_fk REFERENCES jobs (id) ON DELETE CASCADE, last_job_id uuid)`);
       await tx.unsafe(`CREATE TABLE watches (agent_id text PRIMARY KEY, job_id uuid)`);
       await tx.unsafe(`CREATE TABLE wakes (
         id uuid CONSTRAINT wakes_pkey PRIMARY KEY, agent_id text NOT NULL, started_at timestamptz NOT NULL, ended_at timestamptz,
@@ -43,7 +43,8 @@ test("0038 turns old firings into titled reminder messages, stamps Ankur's repli
       await tx.unsafe(`CREATE INDEX wakes_agent_started_idx ON wakes (agent_id, started_at)`);
 
       const job = randomUUID();
-      await tx`INSERT INTO jobs VALUES (${job}, 'a', 'open')`;
+      const parked = randomUUID();
+      await tx`INSERT INTO jobs VALUES (${job}, 'a', 'open'), (${parked}, 'a', 'needs_input')`;
       await tx`INSERT INTO reminders VALUES (${reminderId}, 'Email triage', 'Run email triage: read the inbox.', ${job}, ${job})`;
       const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 12, minute)).toISOString();
       const cadence = randomUUID();
@@ -51,13 +52,17 @@ test("0038 turns old firings into titled reminder messages, stamps Ankur's repli
       const gone = randomUUID();
       const reply = randomUUID();
       const other = randomUUID();
+      const unwoken = randomUUID();
+      const asked = randomUUID();
       await tx`INSERT INTO messages (id, from_agent_id, to_agent_id, content, kind, created_at) VALUES
         (${cadence}, 'a', 'a', 'Your reminder "Email triage" fired for its Mon Nov 30 7:00 AM run.', 'notice', ${at(0)}),
         (${oneShot}, 'a', 'a', '[Reminder "Call clinic"] Remind Ankur to call the clinic.', 'notice', ${at(10)}),
         (${gone}, 'a', 'a', 'Your routine "x-post-1430" fired at 2026-11-30T19:30:00.000Z.', 'notice', ${at(20)}),
         (${other}, 'a', 'a', 'task/browser/1 reported back.', 'notice', ${at(21)})`;
       await tx`INSERT INTO messages (id, from_agent_id, to_agent_id, content, kind, status, job_id, sent_by, created_at) VALUES
-        (${reply}, 'a', NULL, 'Done: triaged.', 'message', 'done', ${job}, 'agent', ${at(12)})`;
+        (${reply}, 'a', NULL, 'Done: triaged.', 'message', 'done', ${job}, 'agent', ${at(12)}),
+        (${asked}, 'a', NULL, 'Which address should I use?', 'message', 'needs_input', ${parked}, 'agent', ${at(40)}),
+        (${unwoken}, NULL, 'a', 'fyi', 'message', NULL, NULL, NULL, ${at(50)})`;
       await tx`INSERT INTO wakes VALUES
         (${wakeOfCadence}, 'a', ${at(0)}, ${at(5)}, 'schedule', ${reminderId}, ${cadence}),
         (${wakeOfOneShot}, 'a', ${at(10)}, ${at(15)}, 'schedule', ${randomUUID()}, ${oneShot}),
@@ -74,13 +79,20 @@ test("0038 turns old firings into titled reminder messages, stamps Ankur's repli
       assert.deepEqual([byId.get(gone)!.kind, byId.get(gone)!.reminder_title], ["reminder", "x-post-1430"], "a firing whose reminder is gone keeps its text and the title it quotes");
       assert.equal(byId.get(other)!.kind, "notice");
       assert.equal(byId.get(reply)!.run_id, wakeOfOneShot, "a message to Ankur joins the run open when it was written");
+      assert.equal(byId.get(asked)!.run_id, wakeOfAnkur, "a parked question joins the run still open");
+      assert.equal(byId.get(unwoken)!.run_id, null, "a message that opened no run stays without one");
 
       const backup = await tx`SELECT id, kind, content FROM messages_reminders_backup_20261201 ORDER BY id`;
       assert.equal(backup.length, 3);
       assert.ok(backup.every((row) => row.kind === "notice"));
       const [saved] = await tx`SELECT status, job_id FROM messages_jobs_backup_20261201 WHERE id = ${reply}`;
       assert.deepEqual([saved?.status, saved?.job_id], ["done", job]);
-      assert.equal((await tx`SELECT * FROM jobs_backup_20261201`).length, 1);
+      const [parkedSaved] = await tx`SELECT status, job_id FROM messages_jobs_backup_20261201 WHERE id = ${asked}`;
+      assert.deepEqual([parkedSaved?.status, parkedSaved?.job_id], ["needs_input", parked]);
+      assert.deepEqual((await tx`SELECT state FROM jobs_backup_20261201 ORDER BY state`).map((row) => row.state), ["needs_input", "open"]);
+      const [kept] = await tx`SELECT job_id, last_job_id FROM reminders_jobs_backup_20261201 WHERE id = ${reminderId}`;
+      assert.deepEqual([kept?.job_id, kept?.last_job_id], [job, job]);
+      assert.equal((await tx`SELECT * FROM reminders`).length, 1, "dropping jobs deletes no reminder through its foreign key");
 
       const [tables] = await tx`SELECT to_regclass('jobs') AS jobs, to_regclass('wakes') AS wakes, to_regclass('runs') AS runs`;
       assert.deepEqual([tables?.jobs, tables?.wakes, String(tables?.runs)], [null, null, "runs"]);
