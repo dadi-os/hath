@@ -75,7 +75,7 @@ test("a helper report reaches the owning agent as a notice and wakes it, even th
   assert.equal(arrived?.content, "Helper finished (task/browser/1):\nApplied to 3 roles.");
   assert.equal(dwar.agentCalls.length, 1, "the agent ran for it");
   const first = JSON.stringify(dwar.agentCalls[0]!.messages);
-  assert.match(first, /\[Wake\] helper result from task\/browser\/1/);
+  assert.match(first, /\[Notice from hath · [^\]]+\]\\nHelper finished \(task\/browser\/1\)/);
   assert.match(first, /Applied to 3 roles\./);
 });
 

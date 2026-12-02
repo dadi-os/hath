@@ -52,8 +52,8 @@ test("stopping an agent halts every working helper it steered, drops its watch, 
   const { runtime, nas } = harness();
   const ctx = runtime.toolContext(agentId);
   await executeTool(ctx, call("s1", "steer_terminal", { message: "reboot it" }));
-  await executeTool(ctx, call("s2", "steer_browser", { message: "read it" }));
-  nas.tasks.set("task/browser/1", { ...nas.tasks.get("task/browser/1")!, status: "idle" });
+  const browser = JSON.parse((await executeTool(ctx, call("s2", "steer_browser", { message: "read it" }))).content).id as string;
+  nas.tasks.set(browser, { ...nas.tasks.get(browser)!, status: "idle" });
   await executeTool(ctx, call("r1", "set_reminder", { in: "1h", note: "check back" }));
   const app = await buildApp(config, { db: handle.db, sql: handle.sql, dwar: mockDwar({}), yaad: mockYaad(), ghar: mockGhar(), nas, runtime });
   try {

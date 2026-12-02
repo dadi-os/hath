@@ -45,7 +45,7 @@ test("0038 turns old firings into titled reminder messages, stamps Ankur's repli
       const job = randomUUID();
       await tx`INSERT INTO jobs VALUES (${job}, 'a', 'open')`;
       await tx`INSERT INTO reminders VALUES (${reminderId}, 'Email triage', 'Run email triage: read the inbox.', ${job}, ${job})`;
-      const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 12, minute));
+      const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 12, minute)).toISOString();
       const cadence = randomUUID();
       const oneShot = randomUUID();
       const gone = randomUUID();

@@ -188,8 +188,8 @@ export async function loadRunEntries(db: Db, run: RunRow): Promise<RunEntry[]> {
           and(
             eq(messages.fromAgentId, run.agentId),
             sql`${messages.toAgentId} is distinct from ${run.agentId}`,
-            sql`${messages.createdAt} >= ${run.startedAt}`,
-            sql`${messages.createdAt} <= coalesce(${run.endedAt}, now())`,
+            sql`${messages.createdAt} >= ${run.startedAt.toISOString()}::timestamptz`,
+            sql`${messages.createdAt} <= coalesce(${run.endedAt?.toISOString() ?? null}::timestamptz, now())`,
           ),
         ),
       )
