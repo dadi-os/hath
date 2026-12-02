@@ -109,7 +109,7 @@ export type LogRecord = {
 /**
  * How a recurring reminder repeats, as stored (see runtime/reminders.ts): at set local times
  * (`times`, the box's zone) or every `every_minutes` from its first run; either only on `days`
- * when set, and at most `max_runs` times when set.
+ * when set, at most `max_runs` times when set, and never after `until` when set.
  */
 export type Recurrence = {
   /** Local times of day, `HH:MM`, sorted; null for an interval. */
@@ -120,6 +120,8 @@ export type Recurrence = {
   every_minutes: number | null;
   /** How many runs in all; null runs on. */
   max_runs: number | null;
+  /** The last instant a run may fall on, ISO 8601; null or absent (rows set before it existed) runs on. */
+  until?: string | null;
 };
 
 /** Why a reminder tool refused a call; logged on the tool result as `code`. */
@@ -127,6 +129,7 @@ export type ReminderErrorCode =
   | "invalid_request"
   | "invalid_when"
   | "invalid_cadence"
+  | "invalid_until"
   | "missing_when"
   | "missing_note"
   | "time_passed"
@@ -155,6 +158,8 @@ export type ReminderRecord = {
     days: Weekday[] | null;
     every_minutes: number | null;
     max_runs: number | null;
+    /** ISO 8601 instant (UTC, `Z`) after which it runs no more (it ends, `active` false, when its next run would pass it); null runs on. */
+    until: string | null;
   } | null;
   /** How many times it has fired. */
   runs: number;

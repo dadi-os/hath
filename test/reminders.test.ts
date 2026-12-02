@@ -83,6 +83,26 @@ test("a missed run fires once after an outage, and max_runs ends a cadence", asy
   assert.deepEqual([ended?.runs, ended?.active], [2, false], "the second of two runs ends it");
 });
 
+test("a cadence fires on its until and ends when its next run would pass it", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  const agentId = await insertAgent(handle.db, { id: "until-runner", systemPrompt: "runner" });
+  const runtime = yieldingRuntime(handle.db, config);
+  const due = new Date(Date.now() - 60_000);
+  await handle.db.insert(reminders).values({
+    id: "00000000-0000-4000-8000-0000000000a3",
+    agentId,
+    title: "Every 2h until now",
+    note: "Check.",
+    recurrence: { times: null, days: null, every_minutes: 120, max_runs: null, until: due.toISOString() },
+    nextRunAt: due,
+  });
+  await runtime.scheduler.tick(new Date());
+  await runtime.waitUntilIdle();
+  assert.equal((await handle.db.select().from(messages).where(eq(messages.kind, "reminder"))).length, 1, "a run exactly at until runs");
+  const [ended] = await handle.db.select().from(reminders);
+  assert.deepEqual([ended?.runs, ended?.active], [1, false], "the next run, past until, ends it");
+});
+
 test("a one-shot fires once as a plain reminder message, whatever the agent did since", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
@@ -114,7 +134,7 @@ test("GET /agents/:id/reminders lists one-shots and cadences next run first, and
   const [first, second] = list.reminders;
   assert.deepEqual(Object.keys(first).sort(), ["active", "agent_id", "created_at", "id", "last_run_at", "next_run_at", "note", "recurrence", "runs", "title"]);
   assert.deepEqual([first.title, first.note, first.recurrence, first.last_run_at, first.active], [null, "check back", null, null, true]);
-  assert.deepEqual(second.recurrence, { kind: "weekly", at_local: ["13:00"], days: ["sun"], every_minutes: null, max_runs: null });
+  assert.deepEqual(second.recurrence, { kind: "weekly", at_local: ["13:00"], days: ["sun"], every_minutes: null, max_runs: null, until: null });
 
   assert.equal((await app.inject({ method: "DELETE", url: `/reminders/${cadence.id}` })).json().reminder_id, cadence.id);
   assert.equal((await app.inject({ method: "DELETE", url: `/reminders/${once.id}` })).json().reminder_id, once.id);

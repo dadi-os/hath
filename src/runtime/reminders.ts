@@ -120,6 +120,47 @@ export function resolveAt(value: string, now: Date, field = "at"): Date {
   );
 }
 
+/**
+ * resolveUntil reads a cadence's `until`: a local date (`2026-12-20`) runs through the end of that
+ * day, and a local date-time or an instant with an offset is that moment. It must be after `now`
+ * and within a year.
+ */
+export function resolveUntil(value: string, now: Date): Date {
+  const text = value.trim();
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  let until: Date;
+  if (day !== null) {
+    const [, y, mo, d] = day;
+    until = new Date(Number(y), Number(mo) - 1, Number(d), 23, 59, 59, 999);
+    if (until.getMonth() !== Number(mo) - 1 || until.getDate() !== Number(d)) {
+      throw new ReminderError("invalid_until", `every.until "${value}" is not a real date`);
+    }
+  } else if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+    try {
+      until = resolveAt(text, now, "every.until");
+    } catch (err) {
+      throw err instanceof ReminderError ? new ReminderError("invalid_until", err.message) : err;
+    }
+  } else {
+    throw new ReminderError(
+      "invalid_until",
+      `every.until "${value}" is not an end: write a local date ("2026-12-20", through the end of that day), a local date and time ("2026-12-20T18:00"), or ISO 8601 with an offset`,
+    );
+  }
+  if (until.getTime() <= now.getTime()) {
+    throw new ReminderError("time_passed", `every.until "${value}" has already passed; it is now ${localTime(now)} (${localIso(now)})`);
+  }
+  if (until.getTime() - now.getTime() > MAX_AHEAD_MS) {
+    throw new ReminderError("too_far", "every.until is more than a year away; leave it out to run on");
+  }
+  return until;
+}
+
+/** endsBefore is true when `next` falls after the recurrence's `until`, so the reminder ends instead. */
+export function endsBefore(recurrence: Recurrence, next: Date): boolean {
+  return recurrence.until != null && next.getTime() > new Date(recurrence.until).getTime();
+}
+
 /** The days a recurrence names, `weekdays` and `weekends` included. */
 export function parseDays(value: readonly string[] | string, field = "every.days"): Weekday[] {
   if (value === "weekdays") {
@@ -229,6 +270,7 @@ function daysLabel(days: readonly Weekday[]): string {
 /**
  * cadenceLabel is a reminder's cadence as the agent reads it: `once`, `daily 7:00 AM`,
  * `weekdays 8:00 AM`, `daily 9:20 AM, 1:10 PM, 7:40 PM`, `every 30m on weekdays`, with
+ * ` until Sun Dec 20` (with its time unless it is the end of a day) when it has an end, and
  * ` · 3 of 6 runs` when it has a run limit.
  */
 export function cadenceLabel(recurrence: Recurrence | null, runs = 0): string {
@@ -239,7 +281,10 @@ export function cadenceLabel(recurrence: Recurrence | null, runs = 0): string {
     recurrence.times === null
       ? `every ${durationLabel(recurrence.every_minutes!)}${recurrence.days === null ? "" : ` on ${daysLabel(recurrence.days)}`}`
       : `${recurrence.days === null ? "daily" : daysLabel(recurrence.days)} ${recurrence.times.map(timeLabel).join(", ")}`;
-  return recurrence.max_runs === null ? label : `${label} · ${runs} of ${recurrence.max_runs} runs`;
+  const until = recurrence.until == null ? null : new Date(recurrence.until);
+  const ending =
+    until === null ? label : `${label} until ${until.getHours() === 23 && until.getMinutes() === 59 && until.getSeconds() === 59 ? format(until, "EEE MMM d") : localTime(until)}`;
+  return recurrence.max_runs === null ? ending : `${ending} · ${runs} of ${recurrence.max_runs} runs`;
 }
 
 /** inWords is how far `at` is from `now`, as `in 2h 10m`. */

@@ -68,6 +68,7 @@ export function toReminderRecord(row: ReminderRow): ReminderRecord {
             days: recurrence.days,
             every_minutes: recurrence.every_minutes,
             max_runs: recurrence.max_runs,
+            until: recurrence.until ?? null,
           },
     runs: row.runs,
     last_run_at: row.lastRunAt?.toISOString() ?? null,

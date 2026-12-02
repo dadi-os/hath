@@ -51,6 +51,9 @@ test("set_reminder refuses what it cannot read with a stable code, and the error
   await refused({ at: "6pm", note: "x" }, /is not a time: write "HH:MM"/, "invalid_when");
   await refused({ at: "2020-01-01T00:00:00Z", note: "x" }, /has already passed/, "time_passed");
   await refused({ every: { days: "weekdays" }, note: "x" }, /every needs at/, "invalid_cadence");
+  await refused({ every: { at: "08:00", until: "Dec 20" }, note: "x" }, /is not an end: write a local date/, "invalid_until");
+  await refused({ every: { at: "08:00", until: "2020-01-01" }, note: "x" }, /has already passed/, "time_passed");
+  await refused({ in: "2d", every: { interval: "1h", until: new Date(Date.now() + 86_400_000).toISOString() }, note: "x" }, /ends it before its first run/, "invalid_until");
   await refused({ in: "10m", note: "x", job: "continue" }, /Unrecognized key/);
   await refused({ in: "10m", note: "x", action: "list" }, /Unrecognized key/);
   await refused({ in: "10m", note: "x", id: "00000000-0000-4000-8000-000000000999" }, /Unrecognized key/);
@@ -100,8 +103,25 @@ test("a new reminder with the same note as an active one is refused and names it
   await runtime.waitUntilIdle();
 });
 
+test("an until shows in what set_reminder and list_reminders return", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
+  const runtime = yieldingRuntime(handle.db, config);
+  const ctx = runtime.toolContext(agentId);
+  const day = new Date(Date.now() + 5 * 86_400_000);
+  const until = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+  const set = await executeTool(ctx, toolCall("set_reminder", { title: "Short run", every: { at: "08:00", until }, note: "Check the queue." }));
+  assert.equal(set.isError, false, set.content);
+  assert.match(JSON.parse(set.content).cadence, /^daily 8:00 AM until \w{3} \w{3} \d{1,2}$/);
+  const [row] = await handle.db.select().from(reminders).where(eq(reminders.agentId, agentId));
+  assert.equal(row?.recurrence?.until, new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59, 999).toISOString());
+  const listed = JSON.parse((await executeTool(ctx, toolCall("list_reminders", {}))).content);
+  assert.match(listed.reminders[0].cadence, / until /);
+  await runtime.waitUntilIdle();
+});
+
 test("set_reminder's schema is the agent's manual: when, note and title, and every's fields", () => {
   const schema = setReminder.inputSchema as { properties: Record<string, { properties?: object }> };
   assert.deepEqual(Object.keys(schema.properties).sort(), ["at", "every", "in", "note", "title"]);
-  assert.deepEqual(Object.keys(schema.properties.every!.properties!).sort(), ["at", "days", "interval", "max_runs"]);
+  assert.deepEqual(Object.keys(schema.properties.every!.properties!).sort(), ["at", "days", "interval", "max_runs", "until"]);
 });

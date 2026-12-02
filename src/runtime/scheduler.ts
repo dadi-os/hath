@@ -9,7 +9,7 @@ import { agents, reminders, type ReminderRow } from "../db/schema.js";
 import { clip, recordActivity } from "./activity.js";
 import { deliverAgentMessage, type DeliverDeps } from "./deliver.js";
 import type { EventBus } from "./events.js";
-import { nextRunAfter } from "./reminders.js";
+import { endsBefore, nextRunAfter } from "./reminders.js";
 import { SWEEP_INTERVAL_MS } from "./retention.js";
 import { checkDueWatches, type WatchDeps } from "./watches.js";
 
@@ -55,7 +55,7 @@ export function createScheduler(opts: {
   /**
    * advanceDue takes every due active reminder, at most once: a one-shot is deleted, a cadence
    * moves to its next run after `now` (a run missed while hath was down fires once, not once per
-   * missed run) or goes inactive when `max_runs` ends it. Returns what fired.
+   * missed run) or goes inactive when `max_runs` ends it or its next run would pass `until`. Returns what fired.
    */
   async function advanceDue(now: Date): Promise<Fired[]> {
     return opts.db.transaction(async (tx) => {
@@ -73,7 +73,8 @@ export function createScheduler(opts: {
           await tx.delete(reminders).where(eq(reminders.id, row.id));
         } else {
           const ended = row.recurrence.max_runs !== null && run >= row.recurrence.max_runs;
-          const next = ended ? null : nextRunAfter(row.recurrence, now, row.nextRunAt);
+          const following = ended ? null : nextRunAfter(row.recurrence, now, row.nextRunAt);
+          const next = following === null || endsBefore(row.recurrence, following) ? null : following;
           await tx
             .update(reminders)
             .set({ runs: run, lastRunAt: row.nextRunAt, ...(next === null ? { active: false } : { nextRunAt: next }) })

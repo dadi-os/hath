@@ -12,6 +12,7 @@ import { reminders, type ReminderRow } from "../../db/schema.js";
 import { clip, localTime, recordActivity } from "../../runtime/activity.js";
 import {
   cadenceLabel,
+  endsBefore,
   inWords,
   localIso,
   MAX_AHEAD_MS,
@@ -21,6 +22,7 @@ import {
   parseDuration,
   parseTimeOfDay,
   resolveAt,
+  resolveUntil,
   ReminderError,
 } from "../../runtime/reminders.js";
 import { WEEKDAYS, type Recurrence } from "../../types/domain.js";
@@ -35,6 +37,7 @@ const everyInput = z
     days: z.union([z.string(), z.array(z.string()).min(1, "every.days needs at least one day; leave it out for every day")]).optional(),
     interval: z.union([z.string(), z.number()]).optional(),
     max_runs: z.number().int().min(1, "every.max_runs is at least 1").optional(),
+    until: z.string().optional(),
   })
   .strict();
 
@@ -63,10 +66,11 @@ async function refused(body: () => Promise<ToolExecResult>): Promise<ToolExecRes
 }
 
 /** recurrenceOf reads `every` as a stored recurrence, or throws a ReminderError that says what to write. */
-export function recurrenceOf(every: NonNullable<SetInput["every"]>): Recurrence {
+export function recurrenceOf(every: NonNullable<SetInput["every"]>, now: Date): Recurrence {
   const parsedDays = every.days === undefined ? null : parseDays(every.days);
   const days = parsedDays?.length === 7 ? null : parsedDays;
   const max_runs = every.max_runs ?? null;
+  const until = every.until === undefined ? null : resolveUntil(every.until, now).toISOString();
   if (every.interval !== undefined) {
     if (every.at !== undefined) {
       throw new ReminderError("invalid_cadence", 'every.at and every.interval do not mix: set times use at ("08:00" or ["09:20", "13:10"]); elapsed time uses interval ("2h")');
@@ -75,13 +79,13 @@ export function recurrenceOf(every: NonNullable<SetInput["every"]>): Recurrence 
     if (minutes < MIN_INTERVAL_MINUTES) {
       throw new ReminderError("invalid_cadence", `every.interval is at least ${MIN_INTERVAL_MINUTES} minutes`);
     }
-    return { times: null, days, every_minutes: minutes, max_runs };
+    return { times: null, days, every_minutes: minutes, max_runs, until };
   }
   if (every.at === undefined) {
     throw new ReminderError("invalid_cadence", 'every needs at (local times of day, "08:00" or ["09:20", "13:10"]) or interval ("2h"); for example {"days": "weekdays", "at": "08:00"}');
   }
   const times = [...new Set((typeof every.at === "string" ? [every.at] : every.at).map((time) => parseTimeOfDay(time, "every.at")))].sort();
-  return { times, days, every_minutes: null, max_runs };
+  return { times, days, every_minutes: null, max_runs, until };
 }
 
 /** describe is a reminder as set_reminder returns it: what it is and when it runs next. */
@@ -113,7 +117,7 @@ async function saveReminder(ctx: ToolContext, agentId: string, parsed: SetInput)
     throw new ReminderError("too_far", "that is more than a year away; set a nearer reminder and set the next one when it fires");
   }
 
-  const recurrence = parsed.every !== undefined ? recurrenceOf(parsed.every) : (existing?.recurrence ?? null);
+  const recurrence = parsed.every !== undefined ? recurrenceOf(parsed.every, now) : (existing?.recurrence ?? null);
   const revived = existing !== undefined && !existing.active;
   let next: Date;
   if (recurrence === null) {
@@ -128,6 +132,10 @@ async function saveReminder(ctx: ToolContext, agentId: string, parsed: SetInput)
     next = existing.nextRunAt;
   } else {
     next = nextRunAfter(recurrence, now, now);
+  }
+
+  if (recurrence !== null && endsBefore(recurrence, next)) {
+    throw new ReminderError("invalid_until", `every.until ends it before its first run, ${localTime(next)}; set a later until or an earlier start`);
   }
 
   const note = parsed.note ?? existing?.note;
@@ -211,6 +219,7 @@ export const setReminder = defineTool({
           days: { type: ["string", "array"], items: { type: "string", enum: [...WEEKDAYS] }, description: `"weekdays", "weekends", or a list of ${WEEKDAY_LIST}; leave out for every day` },
           interval: { type: ["string", "number"], description: `Time between runs: "30m", "2h", "3d" (at least ${MIN_INTERVAL_MINUTES} minutes), from the first run` },
           max_runs: { type: "integer", minimum: 1, description: "Stop after this many runs" },
+          until: { type: "string", description: 'Run no later than this: a local date "2026-12-20" (through the end of that day), a local date and time "2026-12-20T18:00", or ISO 8601 with offset' },
         },
       },
       title: { type: "string", description: "Your handle for it, unique among yours; the same title changes that reminder" },

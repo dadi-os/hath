@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cadenceLabel, nextRunAfter, parseDays, parseDuration, parseTimeOfDay, recurrenceKind, resolveAt, ReminderError } from "../src/runtime/reminders.js";
+import { cadenceLabel, endsBefore, nextRunAfter, parseDays, parseDuration, parseTimeOfDay, recurrenceKind, resolveAt, resolveUntil, ReminderError } from "../src/runtime/reminders.js";
 import { recurrenceOf } from "../src/tools/hath/reminders.js";
 import { toReminderRecord } from "../src/serialize.js";
 import type { ReminderRow } from "../src/db/schema.js";
@@ -9,7 +9,8 @@ import type { Recurrence } from "../src/types/domain.js";
 // The box's zone in CI and on the box; the DST cases below are this zone's 2026 changes.
 process.env.TZ = "America/New_York";
 
-const rec = (over: Partial<Recurrence>): Recurrence => ({ times: null, days: null, every_minutes: null, max_runs: null, ...over });
+const rec = (over: Partial<Recurrence>): Recurrence => ({ times: null, days: null, every_minutes: null, max_runs: null, until: null, ...over });
+const setAt = new Date("2026-12-01T15:00:00-05:00");
 
 test("a duration reads as minutes, and a bad one says what to write", () => {
   assert.equal(parseDuration("10m", "in"), 10);
@@ -92,13 +93,13 @@ test("daylight saving keeps the wall time of a daily run, and an interval keeps 
 });
 
 test("every reads into a recurrence, and a wrong shape says what to write", () => {
-  assert.deepEqual(recurrenceOf({ days: "weekdays", at: "8:00" }), rec({ times: ["08:00"], days: ["mon", "tue", "wed", "thu", "fri"] }));
-  assert.deepEqual(recurrenceOf({ at: ["19:40", "09:20", "13:10", "09:20"] }).times, ["09:20", "13:10", "19:40"], "several times, sorted, once each");
-  assert.equal(recurrenceOf({ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], at: "09:30" }).days, null, "all seven days is every day");
-  assert.deepEqual(recurrenceOf({ interval: "20m", max_runs: 3 }), rec({ every_minutes: 20, max_runs: 3 }));
-  assert.throws(() => recurrenceOf({ days: "weekdays" }), /every needs at \(local times of day/);
-  assert.throws(() => recurrenceOf({ at: "08:00", interval: "2h" }), /every.at and every.interval do not mix/);
-  assert.throws(() => recurrenceOf({ interval: "2m" }), /at least 5 minutes/);
+  assert.deepEqual(recurrenceOf({ days: "weekdays", at: "8:00" }, setAt), rec({ times: ["08:00"], days: ["mon", "tue", "wed", "thu", "fri"] }));
+  assert.deepEqual(recurrenceOf({ at: ["19:40", "09:20", "13:10", "09:20"] }, setAt).times, ["09:20", "13:10", "19:40"], "several times, sorted, once each");
+  assert.equal(recurrenceOf({ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], at: "09:30" }, setAt).days, null, "all seven days is every day");
+  assert.deepEqual(recurrenceOf({ interval: "20m", max_runs: 3 }, setAt), rec({ every_minutes: 20, max_runs: 3 }));
+  assert.throws(() => recurrenceOf({ days: "weekdays" }, setAt), /every needs at \(local times of day/);
+  assert.throws(() => recurrenceOf({ at: "08:00", interval: "2h" }, setAt), /every.at and every.interval do not mix/);
+  assert.throws(() => recurrenceOf({ interval: "2m" }, setAt), /at least 5 minutes/);
 });
 
 test("a cadence reads as the agent would say it", () => {
@@ -126,7 +127,45 @@ const base: ReminderRow = {
 
 test("the new reminder record carries the recurrence with its kind", () => {
   const record = toReminderRecord(base);
-  assert.deepEqual(record.recurrence, { kind: "weekly", at_local: ["07:30"], days: ["mon", "fri"], every_minutes: null, max_runs: null });
+  assert.deepEqual(record.recurrence, { kind: "weekly", at_local: ["07:30"], days: ["mon", "fri"], every_minutes: null, max_runs: null, until: null });
   assert.equal(record.runs, 3);
   assert.equal(toReminderRecord({ ...base, recurrence: null }).recurrence, null);
+});
+
+test("until is a local date through the end of that day, a local date-time or an instant, after now and within a year", () => {
+  assert.equal(resolveUntil("2026-12-20", setAt).toISOString(), new Date("2026-12-20T23:59:59.999-05:00").toISOString());
+  assert.equal(resolveUntil("2026-12-20T18:00", setAt).toISOString(), new Date("2026-12-20T18:00:00-05:00").toISOString());
+  assert.equal(resolveUntil("2026-12-20T23:00:00Z", setAt).toISOString(), "2026-12-20T23:00:00.000Z");
+  const code = (value: string) => {
+    try {
+      resolveUntil(value, setAt);
+    } catch (err) {
+      return (err as ReminderError).code;
+    }
+    return "accepted";
+  };
+  assert.equal(code("Dec 20"), "invalid_until");
+  assert.equal(code("2026-02-30"), "invalid_until");
+  assert.equal(code("18:00"), "invalid_until", "a bare time is no end");
+  assert.equal(code("2026-11-30"), "time_passed");
+  assert.equal(code("2028-01-01"), "too_far");
+  assert.deepEqual(recurrenceOf({ at: "08:00", until: "2026-12-20" }, setAt).until, new Date("2026-12-20T23:59:59.999-05:00").toISOString());
+});
+
+test("a run at the end of the until day still runs, and the next one, past it, ends the cadence", () => {
+  const daily = recurrenceOf({ at: "23:30", until: "2026-12-20" }, setAt);
+  const last = nextRunAfter(daily, new Date("2026-12-20T12:00:00-05:00"), setAt);
+  assert.equal(last.toISOString(), new Date("2026-12-20T23:30:00-05:00").toISOString());
+  assert.equal(endsBefore(daily, last), false, "the run on the last day runs");
+  assert.equal(endsBefore(daily, nextRunAfter(daily, last, setAt)), true, "the next day's is past until");
+  assert.equal(endsBefore(rec({ times: ["08:00"] }), new Date("2099-01-01T00:00:00Z")), false, "no until runs on");
+  assert.equal(cadenceLabel(daily), "daily 11:30 PM until Sun Dec 20");
+  assert.equal(cadenceLabel({ ...daily, until: new Date("2026-12-20T18:00:00-05:00").toISOString(), max_runs: 5 }, 2), "daily 11:30 PM until Sun Dec 20 6:00 PM · 2 of 5 runs");
+});
+
+test("the reminder record serves until as an instant, and null for a cadence that runs on or was set before until existed", () => {
+  const until = new Date("2026-12-20T23:59:59.999-05:00").toISOString();
+  assert.equal(toReminderRecord({ ...base, recurrence: rec({ times: ["07:30"], until }) }).recurrence?.until, until);
+  const { until: _absent, ...older } = rec({ times: ["07:30"] });
+  assert.equal(toReminderRecord({ ...base, recurrence: older }).recurrence?.until, null);
 });
