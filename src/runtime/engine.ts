@@ -43,6 +43,7 @@ import { SEND_MESSAGE } from "../types/domain.js";
 import { sweepCaches } from "./retention.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { RunActivity } from "./run-activity.js";
+import { WorkFeed } from "./work-feed.js";
 import { presenceOf, PresenceTracker, THINKING, toolActivity } from "./presence.js";
 import { PresenceFeed, ThoughtFeed } from "./presence-feed.js";
 import type { AgentPresence } from "../types/domain.js";
@@ -68,8 +69,10 @@ export type Runtime = {
   deliver: DeliverDeps;
   /** Queue a pass of the agent; returns the id of the run it opens or joins. `openedBy` is the message that asks for it, recorded when it opens the run. */
   enqueue: (agentId: string, openedBy: string | null) => string;
-  /** Coalesced `run_activity` events (see run-activity.ts). */
+  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). Coalesced `run_activity` events (see run-activity.ts). */
   runActivity: RunActivity;
+  /** Coalesced `work_changed` events (see work-feed.ts). */
+  work: WorkFeed;
   /** Each running agent's step in flight, for `presence` (see presence.ts). */
   presence: PresenceTracker;
   /** Coalesced `agent_presence` events (see presence-feed.ts). */
@@ -133,6 +136,7 @@ export function createRuntime(opts: {
   const windows = new ContextWindows(limits);
   const active = new Map<string, ActiveRun>();
   const runActivity = new RunActivity(opts.db, events, opts.log);
+  const work = new WorkFeed(events);
   const presence = new PresenceTracker();
   const presenceFeed = new PresenceFeed(events, loadPresence, opts.log);
   presenceFeed.start();
@@ -189,7 +193,9 @@ export function createRuntime(opts: {
     presence.runStarted(agentId);
     run.recorded = insertRun(opts.db, { id: run.id, agentId, openedByMessageId: openedBy })
       .then(() => {
+        // BRIDGE: removed once both apps read /thread (see tracked cleanup)
         events.emit({ type: "run_started", agent_id: agentId, run_id: run.id, at: new Date().toISOString() });
+        work.touch(agentId);
       })
       .catch((err: unknown) => {
         opts.log.error({ err, agentId, runId: run.id, code: "run_insert_failed" }, "recording the run failed");
@@ -212,7 +218,9 @@ export function createRuntime(opts: {
     await run.recorded;
     await endRun(opts.db, run.id, new Date(), run.error);
     const outcome = run.error !== null ? "failed" : (await watchOf(opts.db, agentId)) !== undefined ? "waiting" : "yielded";
+    // BRIDGE: removed once both apps read /thread (see tracked cleanup)
     events.emit({ type: "run_ended", agent_id: agentId, run_id: run.id, outcome, at: new Date().toISOString() });
+    work.idle(agentId);
   }
 
   /** background keeps `work` in the idle count and logs a failure, since nothing awaits it. */
@@ -253,7 +261,7 @@ export function createRuntime(opts: {
     return stopAgent({ db: opts.db, nas: opts.nas, interrupts }, agentId, by);
   }
 
-  const deliverDeps: DeliverDeps = { db: opts.db, transcript, events, enqueue, preempt, runActivity, runOf };
+  const deliverDeps: DeliverDeps = { db: opts.db, transcript, events, enqueue, preempt, runActivity, work, runOf };
   const scheduler = createScheduler({
     db: opts.db,
     events,
@@ -286,6 +294,7 @@ export function createRuntime(opts: {
     deliver: deliverDeps,
     enqueue,
     runActivity,
+    work,
     presence,
     presenceFeed,
     thoughts,
@@ -317,6 +326,7 @@ export function createRuntime(opts: {
       enqueue,
       preempt,
       runActivity,
+      work,
       runOf,
       runId: callerId === null ? null : runOf(callerId),
     };
@@ -396,6 +406,9 @@ export function createRuntime(opts: {
       await writeAgentLog(opts.db, { agentId, runId, event, payload });
       if (agentId !== null && runId !== null) {
         runActivity.touch(agentId, runId);
+      }
+      if (agentId !== null) {
+        work.touch(agentId);
       }
     };
     const logResponse = (response: DwarChatResponse) =>

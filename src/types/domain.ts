@@ -101,7 +101,7 @@ export type LogRecord = {
   agent_id: string | null;
   event: LogEvent;
   payload: Record<string, unknown>;
-  /** The run the row belongs to; null for the router and rows from before run ids. */
+  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). The run the row belongs to; null for the router and rows from before run ids. */
   run_id: string | null;
   created_at: string;
 };
@@ -296,11 +296,8 @@ export type MessageRecord = {
   created_at: string;
 };
 
-/** Where a run stands, derived and never stored (see `runOutcome` in serialize.ts). */
-export type RunOutcome = "running" | "waiting" | "yielded" | "failed";
-
-/** Model usage summed over a run's `response` rows; `calls` is how many rows. */
-export type RunUsage = {
+/** Model usage summed over `response` rows; `calls` is how many rows. */
+export type WorkUsage = {
   calls: number;
   input_tokens: number;
   output_tokens: number;
@@ -308,7 +305,64 @@ export type RunUsage = {
   cache_read: number;
 };
 
-/** One run as `GET /agents/:id/runs` lists it and `GET /agents/:id/runs/:run_id` opens it. */
+/** One model turn's token usage. */
+export type TurnUsage = { input_tokens: number; output_tokens: number; cache_write: number; cache_read: number };
+
+/** A tool call's outcome; `content` is cut to the server cap when `truncated`, and `chars` is the full length. */
+export type ToolCallResult = { content: string; is_error: boolean; truncated: boolean; chars: number };
+
+/** One tool call of a turn, paired with its result by `tool_use_id`; `log_id` and `result` are null until the result is logged. */
+export type ToolCallRecord = {
+  id: string;
+  name: string;
+  input: unknown;
+  log_id: string | null;
+  result: ToolCallResult | null;
+};
+
+/** One model turn as the work detail shows it (see docs/thread-api.md). */
+export type TurnEntry = {
+  ord: number;
+  at: string;
+  type: "turn";
+  usage: TurnUsage;
+  thinking: string | null;
+  text: string | null;
+  calls: ToolCallRecord[];
+};
+
+/**
+ * A "worked for" block of an agent's thread: its work between two adjacent thread messages
+ * (see docs/thread-api.md and timeline.ts).
+ */
+export type WorkItem = {
+  type: "work";
+  /** `work-<seq>` of the thread message it follows, or `work-start`; stable as the block grows. */
+  id: string;
+  from_at: string;
+  /** Null while the agent works in it. */
+  to_at: string | null;
+  active_ms: number;
+  /** Tool calls the turns asked for, `yield` left out. */
+  tool_calls: number;
+  usage: WorkUsage;
+  running: boolean;
+  failed: boolean;
+};
+
+/** One item of an agent's thread: a message between Ankur and the agent, or a work block. */
+export type ThreadItem = { type: "message"; message: MessageRecord } | WorkItem;
+
+/** One entry of a work block's detail: a model turn, or a message that reached the agent and is no thread message. */
+export type WorkEntry = TurnEntry | { ord: number; at: string; type: "message"; message: MessageRecord };
+
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). Where a run stands, derived and never stored (see `runOutcome` in serialize.ts). */
+export type RunOutcome = "running" | "waiting" | "yielded" | "failed";
+
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup) */
+export type RunUsage = WorkUsage;
+
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). One run as `GET /agents/:id/runs` lists it and `GET /agents/:id/runs/:run_id` opens it. */
 export type RunRecord = {
   id: string;
   agent_id: string;
@@ -322,33 +376,13 @@ export type RunRecord = {
   activity_trimmed: boolean;
 };
 
-/** A run's counts: its tool calls, the messages it sent, the messages it received. */
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). A run's counts: its tool calls, the messages it sent, the messages it received. */
 export type RunCounts = { tool_calls: number; messages_sent: number; messages_received: number };
 
-/** A tool call's outcome inside a run; `content` is cut to the server cap when `truncated`, and `chars` is the full length. */
-export type RunToolResult = { content: string; is_error: boolean; truncated: boolean; chars: number };
-
-/** One tool call of a turn, paired with its result by `tool_use_id`; `log_id` and `result` are null until the result is logged. */
-export type RunToolCall = {
-  id: string;
-  name: string;
-  input: unknown;
-  log_id: string | null;
-  result: RunToolResult | null;
-};
-
-/** One entry of a run's timeline: a message the agent received or sent, or one model turn. */
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). One entry of a run's timeline: a message the agent received or sent, or one model turn. */
 export type RunEntry =
   | { ord: number; at: string; type: "message"; direction: "sent" | "received"; message: MessageRecord }
-  | {
-      ord: number;
-      at: string;
-      type: "turn";
-      usage: { input_tokens: number; output_tokens: number; cache_write: number; cache_read: number };
-      thinking: string | null;
-      text: string | null;
-      calls: RunToolCall[];
-    };
+  | TurnEntry;
 
 /** The tool that sends a message: every agent's voice, and the router's. */
 export const SEND_MESSAGE = "send_message";

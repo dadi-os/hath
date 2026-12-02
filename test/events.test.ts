@@ -550,3 +550,41 @@ test("GET /logs returns across agents; event filters; limit above cap is 422", a
 
   await app.close();
 });
+
+test("work_changed goes out when an agent's work ends, and a failed run's block reads failed", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  const workerId = await insertAgent(handle.db, { id: "work-signal", systemPrompt: "do the job" });
+  const runtime = createRuntime({
+    db: handle.db,
+    dwar: mockDwar({
+      agent: async () => {
+        throw new Error("dwar exploded");
+      },
+    }),
+    yaad: mockYaad(),
+    ghar: mockGhar(),
+    nas: mockNas(),
+    config,
+    log: silentLog,
+  });
+  const changed: RuntimeEvent[] = [];
+  runtime.events.subscribe((event) => {
+    if (event.type === "work_changed") {
+      changed.push(event);
+    }
+  });
+  runtime.enqueue(workerId, null);
+  await runtime.waitUntilIdle();
+  assert.equal(changed.length, 1, "the idle event goes out at once and drops the pending one");
+  assert.deepEqual(Object.keys(changed[0]!).sort(), ["agent_id", "at", "type"]);
+  assert.equal((changed[0] as { agent_id: string }).agent_id, workerId);
+  const app = await buildApp(config, { db: handle.db, sql: handle.sql, dwar: mockDwar({}), yaad: mockYaad(), ghar: mockGhar(), nas: mockNas(), runtime });
+  try {
+    const thread = (await app.inject({ method: "GET", url: `/agents/${workerId}/thread` })).json() as {
+      items: Array<{ type: string; failed?: boolean; running?: boolean }>;
+    };
+    assert.deepEqual(thread.items.map((item) => [item.type, item.failed, item.running]), [["work", true, false]]);
+  } finally {
+    await app.close();
+  }
+});

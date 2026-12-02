@@ -8,11 +8,11 @@ import {
   isActivityTrimmed,
   orderEntries,
   runOutcome,
-  RUN_RESULT_MAX_CHARS,
+  TOOL_RESULT_MAX_CHARS,
   toMessageRecord,
-  toRunToolResult,
+  toToolCallResult,
   toTurnEntry,
-  type RunResultRow,
+  type ToolResultRow,
 } from "../serialize.js";
 import { SEND_MESSAGE, type RunCounts, type RunEntry, type RunRecord, type RunUsage } from "../types/domain.js";
 
@@ -57,6 +57,7 @@ export async function closeInterruptedRuns(db: Db, error: string): Promise<Inter
 }
 
 /**
+ * BRIDGE: removed once both apps read /thread (see tracked cleanup).
  * runCounts counts a run's activity: every tool result logged in it, the successful
  * send_message results among them, and the messages it received (stamped with it, the agent's
  * own messages to Ankur aside).
@@ -75,7 +76,7 @@ export async function runCounts(db: Db, runId: string): Promise<RunCounts> {
   return row;
 }
 
-/** requireRun loads run `runId` of agent `agentId`, or throws `404 run_not_found` (also for another agent's run). */
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). requireRun loads run `runId` of agent `agentId`, or throws `404 run_not_found` (also for another agent's run). */
 export async function requireRun(db: Db, agentId: string, runId: string): Promise<RunRow> {
   const [row] = await db.select().from(runs).where(and(eq(runs.id, runId), eq(runs.agentId, agentId)));
   if (!row) {
@@ -84,10 +85,11 @@ export async function requireRun(db: Db, agentId: string, runId: string): Promis
   return row;
 }
 
-/** Where a run page resumes: runs strictly older than this `(started_at, id)`. */
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). Where a run page resumes: runs strictly older than this `(started_at, id)`. */
 export type RunCursor = { startedAt: Date; id: string };
 
 /**
+ * BRIDGE: removed once both apps read /thread (see tracked cleanup).
  * listRuns returns up to `limit` of an agent's runs, newest first by `(started_at, id)`,
  * strictly older than `before` when given. The cursor carries `started_at` at millisecond
  * precision, as the API does; runs of one agent start far further apart than that. Served
@@ -113,6 +115,7 @@ export async function listRuns(db: Db, agentId: string, opts: { limit: number; b
 }
 
 /**
+ * BRIDGE: removed once both apps read /thread (see tracked cleanup).
  * loadRunRecords builds the API run for each of `rows` (all of agent `agentId`): usage
  * summed from `response` rows (`agent_logs_run_id_idx`), counts from {@link runCounts}
  * (the same numbers `run_activity` streams), and the derived outcome
@@ -170,11 +173,12 @@ export async function loadRunRecords(db: Db, agentId: string, rows: RunRow[]): P
 }
 
 /**
+ * BRIDGE: removed once both apps read /thread (see tracked cleanup).
  * loadRunEntries is a run's whole timeline. Messages are those it received (stamped with the
  * run, to the agent) plus those its agent sent between the run's start and end, or now while it
  * runs (sent): by time, not by the send tool's `message_id`, so they remain when the activity has
  * aged out. Turns are the run's `response` rows, each call paired by `tool_use_id` with its
- * `tool_result` row, cut to {@link RUN_RESULT_MAX_CHARS}. See `orderEntries` for the order.
+ * `tool_result` row, cut to {@link TOOL_RESULT_MAX_CHARS}. See `orderEntries` for the order.
  */
 export async function loadRunEntries(db: Db, run: RunRow): Promise<RunEntry[]> {
   const received = and(eq(messages.runId, run.id), eq(messages.toAgentId, run.agentId));
@@ -204,15 +208,15 @@ export async function loadRunEntries(db: Db, run: RunRow): Promise<RunEntry[]> {
         payload->>'tool_use_id' as tool_use_id,
         (payload->>'is_error') = 'true' as is_error,
         char_length(coalesce(payload->>'content', '')) as chars,
-        left(coalesce(payload->>'content', ''), ${RUN_RESULT_MAX_CHARS}) as head
+        left(coalesce(payload->>'content', ''), ${TOOL_RESULT_MAX_CHARS}) as head
       from agent_logs
       where run_id = ${run.id} and event = 'tool_result'
     `),
   ]);
-  const byUse = new Map<string, RunResultRow>(
+  const byUse = new Map<string, ToolResultRow>(
     results.map((row) => [
       row.tool_use_id,
-      { logId: row.id, result: toRunToolResult({ head: row.head, chars: row.chars, isError: row.is_error }) },
+      { logId: row.id, result: toToolCallResult({ head: row.head, chars: row.chars, isError: row.is_error }) },
     ]),
   );
   const records = messageRows.map(toMessageRecord);

@@ -11,8 +11,9 @@ import type {
   ReminderRecord,
   RunEntry,
   RunOutcome,
-  RunToolCall,
-  RunToolResult,
+  ToolCallRecord,
+  ToolCallResult,
+  TurnEntry,
 } from "./types/domain.js";
 import { HathError } from "./errors.js";
 
@@ -77,8 +78,8 @@ export function toReminderRecord(row: ReminderRow): ReminderRecord {
   };
 }
 
-/** The most characters of one tool result a run detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */
-export const RUN_RESULT_MAX_CHARS = 8_000;
+/** The most characters of one tool result a work or run detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */
+export const TOOL_RESULT_MAX_CHARS = 8_000;
 
 /** Map a message row to the API record shared by run routes and tools. */
 export function toMessageRecord(row: MessageRow): MessageRecord {
@@ -94,6 +95,7 @@ export function toMessageRecord(row: MessageRow): MessageRecord {
 }
 
 /**
+ * BRIDGE: removed once both apps read /thread (see tracked cleanup).
  * runOutcome derives where a run stands. `running` is a run still open; `failed` is an
  * `error` set; `waiting` is an ended run that left the agent's watch, a watch that began
  * during the run and is still standing (a watch is dropped when the awaited report or the
@@ -116,6 +118,7 @@ export function runOutcome(
 }
 
 /**
+ * BRIDGE: removed once both apps read /thread (see tracked cleanup).
  * isActivityTrimmed is true when an ended run has no activity rows and the agent's oldest
  * activity row is newer than the run's end: rows age out oldest first, so a run with
  * none that has nothing older around it lost them. An agent with no activity at all, or a
@@ -130,12 +133,12 @@ export function isActivityTrimmed(args: { endedAt: Date | null; activityRows: nu
   );
 }
 
-/** toRunToolResult cuts a tool result's content to {@link RUN_RESULT_MAX_CHARS}; `head` is its first characters and `chars` its full length. */
-export function toRunToolResult(args: { head: string; chars: number; isError: boolean }): RunToolResult {
+/** toToolCallResult cuts a tool result's content to {@link TOOL_RESULT_MAX_CHARS}; `head` is its first characters and `chars` its full length. */
+export function toToolCallResult(args: { head: string; chars: number; isError: boolean }): ToolCallResult {
   return {
-    content: args.head.slice(0, RUN_RESULT_MAX_CHARS),
+    content: args.head.slice(0, TOOL_RESULT_MAX_CHARS),
     is_error: args.isError,
-    truncated: args.chars > RUN_RESULT_MAX_CHARS,
+    truncated: args.chars > TOOL_RESULT_MAX_CHARS,
     chars: args.chars,
   };
 }
@@ -158,8 +161,8 @@ const thinkingBlock = z.object({ type: z.literal("thinking"), thinking: z.string
 const textBlock = z.object({ type: z.literal("text"), text: z.string() });
 const toolUseBlock = z.object({ type: z.literal("tool_use"), id: z.string(), name: z.string(), input: z.unknown() });
 
-/** A tool result row reduced for a run detail: its id and the cut result. */
-export type RunResultRow = { logId: string; result: RunToolResult };
+/** A tool result row reduced for a work or run detail: its id and the cut result. */
+export type ToolResultRow = { logId: string; result: ToolCallResult };
 
 /**
  * toTurnEntry maps one `response` log row to a timeline turn without its `ord`: usage, joined
@@ -169,15 +172,15 @@ export type RunResultRow = { logId: string; result: RunToolResult };
  */
 export function toTurnEntry(
   row: AgentLogRow,
-  results: ReadonlyMap<string, RunResultRow>,
-): Omit<Extract<RunEntry, { type: "turn" }>, "ord"> {
+  results: ReadonlyMap<string, ToolResultRow>,
+): Omit<TurnEntry, "ord"> {
   const parsed = responsePayload.safeParse(row.payload);
   if (!parsed.success || row.agentId === null) {
-    throw new HathError(500, "internal_error", `log ${row.id} is not a run response`);
+    throw new HathError(500, "internal_error", `log ${row.id} is not an agent's response`);
   }
   const thinking: string[] = [];
   const text: string[] = [];
-  const calls: RunToolCall[] = [];
+  const calls: ToolCallRecord[] = [];
   for (const block of parsed.data.content) {
     const think = thinkingBlock.safeParse(block);
     const say = textBlock.safeParse(block);
@@ -216,6 +219,7 @@ export function toTurnEntry(
 type Unordered<T> = T extends unknown ? Omit<T, "ord"> : never;
 
 /**
+ * BRIDGE: removed once both apps read /thread (see tracked cleanup).
  * orderEntries merges a run's messages and turns into one timeline and numbers it from 0.
  * Entries sort by their time (millisecond ISO); ties keep the input order, so pass messages
  * in `seq` order and turns in log order: a message precedes a turn of the same millisecond,

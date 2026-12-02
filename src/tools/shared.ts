@@ -6,6 +6,7 @@ import { agents } from "../db/schema.js";
 import { HathError } from "../errors.js";
 import type { DwarImageBlock, DwarTextBlock } from "../types/domain.js";
 import type { RunActivity } from "../runtime/run-activity.js";
+import type { WorkFeed } from "../runtime/work-feed.js";
 import type { EventBus } from "../runtime/events.js";
 import type { RunLocks } from "../runtime/locks.js";
 import type { TranscriptStore } from "../runtime/transcript.js";
@@ -60,8 +61,10 @@ export type ToolContext = {
   enqueue: (agentId: string, openedBy: string | null) => string;
   /** Cancels the model call the agent's running loop has out (see runtime/engine.ts). */
   preempt: (agentId: string) => void;
-  /** Told of each message that opens or joins a run (see runtime/run-activity.ts). */
+  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). Told of each message that opens or joins a run (see runtime/run-activity.ts). */
   runActivity?: RunActivity;
+  /** Told of each message that reaches an agent (see runtime/work-feed.ts). */
+  work?: WorkFeed;
   /** The id of the agent's run in progress, or null (see runtime/engine.ts). */
   runOf: (agentId: string) => string | null;
   /** The id of the caller's run in progress, or null for the router. */

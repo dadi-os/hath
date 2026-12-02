@@ -146,7 +146,7 @@ export type ThoughtStep = {
   timer: NodeJS.Timeout | undefined;
 };
 
-/** The step an agent's running run has in flight, as `GET /agents/:id/runs/:run_id` shows it. */
+/** The step an agent has in flight, as a running work block's `in_flight` shows it. */
 export type InFlightThought = { step: number; thinking: string; started_at: string };
 
 /**
@@ -226,7 +226,13 @@ export class ThoughtFeed {
     this.runSteps.delete(runId);
   }
 
-  /** inFlight is the step `agentId` has in flight in run `runId`, or null when it has none. */
+  /** current is the step `agentId` has in flight, or null when it has none (a work block's `in_flight`). */
+  current(agentId: string): InFlightThought | null {
+    const step = this.steps.get(agentId);
+    return step === undefined ? null : { step: step.step, thinking: step.thinking, started_at: step.startedAt.toISOString() };
+  }
+
+  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). inFlight is the step `agentId` has in flight in run `runId`, or null when it has none. */
   inFlight(agentId: string, runId: string): InFlightThought | null {
     const step = this.steps.get(agentId);
     if (step === undefined || step.runId !== runId) {

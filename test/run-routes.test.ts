@@ -10,7 +10,7 @@ import { agentLogs, runs, watches } from "../src/db/schema.js";
 import { HathError } from "../src/errors.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
-import { RUN_RESULT_MAX_CHARS } from "../src/serialize.js";
+import { TOOL_RESULT_MAX_CHARS } from "../src/serialize.js";
 import type { NasClient } from "../src/nas/client.js";
 import type { HelperLogEntry, RunEntry, RunRecord } from "../src/types/domain.js";
 import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, silentLog, testConfig } from "./helpers.js";
@@ -180,7 +180,7 @@ test("GET /agents/:id/runs/:run_id merges messages and turns in order, pairing c
   await writeAgentLog(handle.db, {
     agentId,
     event: "tool_result",
-    payload: { tool_use_id: "big", name: "read_file", content: "y".repeat(RUN_RESULT_MAX_CHARS + 5), is_error: false },
+    payload: { tool_use_id: "big", name: "read_file", content: "y".repeat(TOOL_RESULT_MAX_CHARS + 5), is_error: false },
     runId: wakeId,
   });
   await tick();
@@ -206,8 +206,8 @@ test("GET /agents/:id/runs/:run_id merges messages and turns in order, pairing c
     assert.equal(turn.text, null);
     const [big, pending] = turn.calls;
     assert.equal(big!.result?.truncated, true);
-    assert.equal(big!.result?.chars, RUN_RESULT_MAX_CHARS + 5);
-    assert.equal(big!.result?.content.length, RUN_RESULT_MAX_CHARS);
+    assert.equal(big!.result?.chars, TOOL_RESULT_MAX_CHARS + 5);
+    assert.equal(big!.result?.content.length, TOOL_RESULT_MAX_CHARS);
     assert.deepEqual([pending!.log_id, pending!.result], [null, null]);
     assert.equal(last!.type === "message" && last!.direction, "sent");
     assert.equal(last!.type === "message" && last!.message.seq, sent.seq);

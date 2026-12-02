@@ -31,6 +31,7 @@ export function deliverDeps(ctx: ToolContext): DeliverDeps {
     preempt: ctx.preempt,
     runOf: ctx.runOf,
     ...(ctx.runActivity !== undefined ? { runActivity: ctx.runActivity } : {}),
+    ...(ctx.work !== undefined ? { work: ctx.work } : {}),
   };
 }
 

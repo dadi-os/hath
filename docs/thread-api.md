@@ -86,7 +86,7 @@ type InFlight = { step: number; thinking: string; started_at: string };
 | `agent_presence` | `{ agent_id, presence, at }` | unchanged |
 | `schedules_changed`, `sessions_changed` | `{ at }` | unchanged |
 
-**Live thinking.** Hold at most one thought per agent. An `agent_thought` with a different `step`, or with `reset`, replaces what is held; one with the same `step` replaces it when its `seq` is higher. `thinking` is the whole thinking so far, so any single event is enough to show it. On `work_changed`, set the held thought from the refetched `/work`'s `in_flight` (null drops it): that is how a written step stops showing as live. `step` numbers the agent's model calls; it never repeats for an agent while Hath runs, and Hath restarting drops the event stream, so a client that reconnects drops what it holds.
+**Live thinking.** Hold at most one thought per agent. An `agent_thought` with a different `step`, or with `reset`, replaces what is held; one with the same `step` replaces it when its `seq` is higher. `thinking` is the whole thinking so far, so any single event is enough to show it. On `work_changed`, set the held thought from the refetched `/work`'s `in_flight` (null drops it): that is how a written step stops showing as live. `step` numbers the agent's model calls; it never repeats for an agent while Hath runs, and Hath restarting drops the event stream, so a client that reconnects drops what it holds. Until the cleanup ships, `agent_thought` also carries `run_id` and `step` restarts at 1 with each stretch of work; ignore `run_id`, and the `in_flight` rule above covers the restart.
 
 ## What is gone
 

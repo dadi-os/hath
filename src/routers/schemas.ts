@@ -43,7 +43,7 @@ export const logsQuery = z
   })
   .strict();
 
-/** Path params for one of an agent's runs. */
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). Path params for one of an agent's runs. */
 export const runParam = z.object({ id: agentIdSchema, run_id: z.string().uuid() }).strict();
 
 /** Path params for one of an agent's log rows. */
@@ -62,7 +62,7 @@ export const sessionLogQuery = z
   })
   .strict();
 
-/** Query of `GET /agents/:id/runs`: a page size and the keyset cursor `(before_started_at, before_id)`, given together. */
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). Query of `GET /agents/:id/runs`: a page size and the keyset cursor `(before_started_at, before_id)`, given together. */
 export const runsQuery = z
   .object({
     limit: z.coerce.number().int().positive().max(100).default(20),
@@ -74,6 +74,40 @@ export const runsQuery = z
     message: "before_started_at and before_id go together",
     path: ["before_id"],
   });
+
+/** Query of `GET /agents/:id/thread`: a page of `limit` thread messages (default 30, max 100) before the cursor `before`. */
+export const threadQuery = z
+  .object({
+    limit: z.coerce.number().int().positive().max(100).default(30),
+    before: z.string().optional(),
+  })
+  .strict();
+
+/** Query of `GET /agents/:id/work/:work_id`: the newest `limit` entries (default 100, max 500) before ord `before`. */
+export const workQuery = z
+  .object({
+    limit: z.coerce.number().int().positive().max(500).default(100),
+    before: z.string().optional(),
+  })
+  .strict();
+
+/** Path params for one of an agent's work blocks; the id is checked by `loadWorkPage`. */
+export const workParam = z.object({ id: agentIdSchema, work_id: z.string().min(1) }).strict();
+
+/**
+ * parseCursor reads a `before` cursor: a whole number, at least `min`, or `422 invalid_cursor`.
+ * Undefined stays undefined.
+ */
+export function parseCursor(value: string | undefined, min: number): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const cursor = /^[0-9]{1,15}$/.test(value) ? Number(value) : Number.NaN;
+  if (!(cursor >= min)) {
+    throw new HathError(422, "invalid_cursor", `before: ${JSON.stringify(value)} is not a cursor Hath gave`);
+  }
+  return cursor;
+}
 
 export const agentMessagesQuery = z
   .object({

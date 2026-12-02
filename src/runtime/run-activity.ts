@@ -1,4 +1,4 @@
-/** Coalesced `run_activity` events: a running run reports its counts at most once a second. */
+/** BRIDGE: removed once both apps read /thread (see tracked cleanup). Coalesced `run_activity` events: a running run reports its counts at most once a second. */
 
 import type { Db } from "../db/client.js";
 import { runCounts } from "../db/runs.js";

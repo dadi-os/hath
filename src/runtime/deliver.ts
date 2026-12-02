@@ -2,6 +2,7 @@ import type { Db } from "../db/client.js";
 import { insertMessage, stampMessageRun } from "../db/messages.js";
 import type { EventBus } from "./events.js";
 import type { RunActivity } from "./run-activity.js";
+import type { WorkFeed } from "./work-feed.js";
 import { resetWaitChecks, takeWatch } from "./watches.js";
 import type { TranscriptEntry, TranscriptStore } from "./transcript.js";
 
@@ -21,8 +22,10 @@ export type DeliverDeps = {
   enqueue: (agentId: string, openedBy: string | null) => string;
   /** Cancels the model call the agent's running loop has out, so it reads what just arrived first (see engine.ts). */
   preempt: (agentId: string) => void;
-  /** Told of each message that opened or joined a run, so the run reports its new count (see run-activity.ts). */
+  /** BRIDGE: removed once both apps read /thread (see tracked cleanup). Told of each message that opened or joined a run, so the run reports its new count (see run-activity.ts). */
   runActivity?: RunActivity;
+  /** Told of each message that reaches an agent, so clients refetch its work (see work-feed.ts). */
+  work?: WorkFeed;
   /** The id of the agent's run in progress, or null; stamped on its messages to Ankur. */
   runOf: (agentId: string) => string | null;
 };
@@ -41,6 +44,7 @@ export async function deliverUserMessage(deps: DeliverDeps, toAgentId: string, c
   deps.preempt(toAgentId);
   await stampMessageRun(deps.db, id, runId);
   deps.runActivity?.touch(toAgentId, runId);
+  deps.work?.touch(toAgentId);
   deps.events.emit({
     type: "message",
     agent_id: toAgentId,
@@ -91,6 +95,7 @@ export async function deliverAgentMessage(
     stamped = deps.enqueue(row.toAgentId, id);
     await stampMessageRun(deps.db, id, stamped);
     deps.runActivity?.touch(row.toAgentId, stamped);
+    deps.work?.touch(row.toAgentId);
   }
   deps.events.emit({
     type: "message",
