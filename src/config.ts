@@ -32,10 +32,13 @@ const fileSchema = z.object({
     prompt_ceiling_tokens: z.number().int().positive(),
     prompt_trim_tokens: z.number().int().positive(),
     answer_by_minutes: z.number().int().positive(),
+    wait_backoff_minutes: z.array(z.number().int().positive()).nonempty(),
     activity_hours: z.number().int().positive(),
     activity_ceiling_share: z.number().positive().max(1),
   }).refine((runtime) => runtime.wake_tool_results_kept_chars < runtime.wake_tool_results_max_chars, {
     message: "wake_tool_results_kept_chars must be below wake_tool_results_max_chars",
+  }).refine((runtime) => runtime.wait_backoff_minutes.every((minutes, i, all) => i === 0 || minutes >= all[i - 1]!), {
+    message: "wait_backoff_minutes must not decrease",
   }).refine((runtime) => runtime.prompt_trim_tokens < runtime.prompt_ceiling_tokens, {
     message: "prompt_trim_tokens must be below prompt_ceiling_tokens",
   }),

@@ -5,7 +5,7 @@ import { outgoingJob, resolveInbound } from "./job-of.js";
 import type { MessageStatus, WakeOrigin } from "../types/domain.js";
 import type { EventBus } from "./events.js";
 import type { WakeActivity } from "./wake-activity.js";
-import { takeWatch } from "./watches.js";
+import { resetWaitChecks, takeWatch } from "./watches.js";
 import type { TranscriptEntry, TranscriptStore } from "./transcript.js";
 
 /**
@@ -63,6 +63,7 @@ export async function deliverUserMessage(
     openedByMessageId: row.id,
     ...(resolved !== null ? { jobId: resolved.job.id, jobIsNew: resolved.isNew } : {}),
   };
+  await resetWaitChecks(deps.db, toAgentId);
   const wakeId = deps.enqueue(toAgentId, "message from Ankur", origin);
   if (resolved !== null) {
     deps.preempt(toAgentId, resolved.job.id);
@@ -162,6 +163,9 @@ export async function deliverAgentMessage(
       ...(wakeJob !== undefined ? { jobId: wakeJob, jobIsNew: args.notice !== undefined ? opened !== null || args.jobIsNew === true : resolved?.isNew === true } : {}),
     };
     await takeWatch(deps.db, row.toAgentId, args.fromAgentId);
+    if (args.notice !== "wait") {
+      await resetWaitChecks(deps.db, row.toAgentId);
+    }
     const wakeId = deps.enqueue(row.toAgentId, reason, origin);
     if (resolved !== null && resolved.job.requesterId === args.fromAgentId) {
       deps.preempt(row.toAgentId, resolved.job.id);

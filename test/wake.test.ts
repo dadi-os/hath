@@ -7,7 +7,7 @@ import type {
   DwarResponseBlock,
 } from "../src/types/domain.js";
 import { TranscriptStore } from "../src/runtime/transcript.js";
-import { IMPLICIT_WAIT_MINUTES, runAgentLoop } from "../src/runtime/loop.js";
+import { runAgentLoop } from "../src/runtime/loop.js";
 import { runStep, stepRequest, syncWake, type StepDeps } from "../src/runtime/step.js";
 import { CAPPED_TURN, CLEARED_PREFIX, CONTINUE_TURN, IMAGE_TOKEN_ESTIMATE, OVERSIZED_PREFIX, SUPERSEDED_RESULT, TRIMMED_TURN, WAKE_IMAGES_KEPT, Wake, WakeStore } from "../src/runtime/wake.js";
 import { resultText } from "../src/runtime/record.js";
@@ -650,8 +650,8 @@ test("a yield records what the run waits on before the reminder check, and a sto
   const requests: DwarChatRequest[] = [];
   await runAgentLoop({
     ...loopHooks(),
-    watchPending: async (minutes) => {
-      order.push(`watch ${minutes}`);
+    watchPending: async () => {
+      order.push("watch");
     },
     yieldReminder: async () => {
       order.push("reminder");
@@ -659,14 +659,14 @@ test("a yield records what the run waits on before the reminder check, and a sto
     },
     ...stepDeps(new Wake(roomyWakeLimits), () => turn("anthropic", [call("yield", "y1")]), requests),
   });
-  assert.deepEqual(order, [`watch ${IMPLICIT_WAIT_MINUTES}`, "reminder"]);
+  assert.deepEqual(order, ["watch", "reminder"]);
 
   const hooks = loopHooks();
   const stoppedWaits: number[] = [];
   await runAgentLoop({
     ...hooks,
-    watchPending: async (minutes) => {
-      stoppedWaits.push(minutes);
+    watchPending: async () => {
+      stoppedWaits.push(1);
     },
     ...stepDeps(new Wake(roomyWakeLimits), () => {
       hooks.interrupts.stop("agent-1");
@@ -710,12 +710,12 @@ test("a turn of only sends and steers, with any saves, ends the run by itself; a
         isError: block.name === failing,
         audit: {},
       }),
-      watchPending: async (minutes) => {
-        waits.push(minutes);
+      watchPending: async () => {
+        waits.push(1);
       },
     });
     assert.equal(requests.length, ends ? 1 : 2, name);
-    assert.deepEqual(waits, [IMPLICIT_WAIT_MINUTES], `${name}: the run ends once and records what it waits on once`);
+    assert.deepEqual(waits, [1], `${name}: the run ends once and records what it waits on once`);
   }
 });
 

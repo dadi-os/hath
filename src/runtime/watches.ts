@@ -8,12 +8,14 @@
 
 import { and, desc, eq, lte, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { agentLogs, messages, watches, type WatchRow } from "../db/schema.js";
+import { agentLogs, agents, messages, watches, type WatchRow } from "../db/schema.js";
 import type { NasClient } from "../nas/client.js";
 import { parseTaskAddress } from "../tools/helper/tasks.js";
 import type { DeliverDeps } from "./deliver.js";
 import { pendingItems, pendingTargets } from "./pending.js";
 import { rewake } from "./rewake.js";
+import { nextWaitMinutes, timeoutNotice } from "./wait-backoff.js";
+import type { RuntimeLog } from "./engine.js";
 
 /** The agent's watch, if it has one. */
 export async function watchOf(db: Db, agentId: string): Promise<WatchRow | undefined> {
@@ -59,10 +61,37 @@ export async function recordWatch(db: Db, agentId: string, jobId: string | null,
   return dueAt;
 }
 
-/** What the facts of a due watch need: the database, Nas for task state, and a way to wake the agent. */
+/** resetWaitChecks forgets the agent's empty check-ins: something new reached it. */
+export async function resetWaitChecks(db: Db, agentId: string): Promise<void> {
+  await db.update(agents).set({ emptyWaitChecks: 0 }).where(and(eq(agents.id, agentId), sql`${agents.emptyWaitChecks} > 0`));
+}
+
+/**
+ * armImplicitWait records the wait of a run that ended with pending items, delayed by how many
+ * empty check-ins the agent has had in a row (see wait-backoff.ts), and logs the decision. With
+ * the schedule spent it records nothing.
+ */
+export async function armImplicitWait(deps: { db: Db; nas: NasClient; log: RuntimeLog }, agentId: string, jobId: string | null, schedule: readonly number[]): Promise<void> {
+  const [row] = await deps.db.select({ checks: agents.emptyWaitChecks }).from(agents).where(eq(agents.id, agentId));
+  const checks = row?.checks ?? 0;
+  const minutes = nextWaitMinutes(schedule, checks);
+  if (minutes === null) {
+    if (jobId !== null && pendingTargets(await pendingItems(deps.db, deps.nas, jobId)).length > 0) {
+      deps.log.info({ code: "wait_not_armed", agent_id: agentId, job_id: jobId, empty_check_ins: checks }, "wait not armed: the empty check-ins are spent");
+    }
+    return;
+  }
+  await recordPendingWatch(deps.db, deps.nas, agentId, jobId, minutes);
+  deps.log.info({ code: "wait_armed", agent_id: agentId, job_id: jobId, empty_check_ins: checks, delay_minutes: minutes }, "wait armed");
+}
+
+/** What the facts of a due watch need: the database, Nas for task state, a way to wake the agent, the backoff schedule and the log. */
 export type WatchDeps = {
   deliver: DeliverDeps;
   nas: NasClient;
+  /** `runtime.wait_backoff_minutes`. */
+  backoff: readonly number[];
+  log: RuntimeLog;
 };
 
 /**
@@ -75,8 +104,19 @@ export async function checkDueWatches(deps: WatchDeps, now = new Date()): Promis
     const facts = await Promise.all(watch.targets.map((target) => factsAbout(deps, watch, target, now)));
     await clearWatch(deps.deliver.db, watch.agentId);
     const waited = minutesBetween(watch.since, now);
+    const [bumped] = await deps.deliver.db
+      .update(agents)
+      .set({ emptyWaitChecks: sql`${agents.emptyWaitChecks} + 1` })
+      .where(eq(agents.id, watch.agentId))
+      .returning({ checks: agents.emptyWaitChecks });
+    const check = bumped?.checks ?? 1;
+    const next = nextWaitMinutes(deps.backoff, check);
+    deps.log.info(
+      { code: "wait_timeout", agent_id: watch.agentId, job_id: watch.jobId, check_in: check, check_in_limit: deps.backoff.length, next_delay_minutes: next },
+      "wait timed out with nothing new",
+    );
     await rewake(deps.deliver, watch.agentId, {
-      content: `Your wait timed out after ${waited} minutes with nothing from what you waited on.\n${facts.map((fact) => `- ${fact}`).join("\n")}`,
+      content: timeoutNotice({ waited, facts, check, limit: deps.backoff.length, next }),
       notice: "wait",
       wokenBy: "wait timeout",
       jobId: watch.jobId,

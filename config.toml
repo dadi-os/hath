@@ -44,6 +44,13 @@ prompt_trim_tokens = 16000
 # with what has and has not come in. Five minutes is Ankur's policy for his questions; it depends
 # on the requester, never on the agent.
 answer_by_minutes = 5
+# wait_backoff_minutes: a run that ends with asks or helper tasks pending waits this many minutes
+# for them before hath wakes the agent with the facts. The list is the backoff: the first entry arms
+# the first wait, and each later wait that timed out with nothing new arms the next, so [30, 120, 360]
+# is three empty check-ins at 30 minutes, 2 hours and 6 hours. After the last, no wait is armed.
+# Anything that reaches the agent (a reply, a helper report, a message, a reminder, an answer-by
+# wake) resets the count. Answer-by wakes and reminders do not depend on this list.
+wait_backoff_minutes = [30, 120, 360]
 # activity_hours: the wake header's [Your recent activity] lists what the agent did this many
 # hours back, newest first (see runtime/activity.ts).
 activity_hours = 24

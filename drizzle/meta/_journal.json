@@ -260,6 +260,13 @@
       "when": 1793563200000,
       "tag": "0036_drop_legacy_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1793649600000,
+      "tag": "0037_wait_backoff",
+      "breakpoints": true
     }
   ]
 }

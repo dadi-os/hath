@@ -35,6 +35,8 @@ export const agents = pgTable(
       onDelete: "cascade",
     }),
     active: boolean("active").notNull().default(true),
+    /** Wait timeouts in a row that found nothing new; anything that reaches the agent resets it (see runtime/wait-backoff.ts). */
+    emptyWaitChecks: integer("empty_wait_checks").notNull().default(0),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
   },

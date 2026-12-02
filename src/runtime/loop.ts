@@ -19,14 +19,11 @@ export type AgentLoopDeps = StepDeps & {
   woke: () => Promise<void>;
   /** The note a yield is answered with once, or null when the job needs none (see yield-reminder.ts). */
   yieldReminder: () => Promise<string | null>;
-  /** Records that the agent waits on its job's pending items for `minutes`, when it has any (see watches.ts recordPendingWatch). */
-  watchPending: (minutes: number) => Promise<void>;
+  /** Records that the agent waits on its job's pending items, when it has any and its empty check-ins are not spent (see watches.ts armImplicitWait). */
+  watchPending: () => Promise<void>;
   /** Writes the log row of a model call that was cancelled before it answered. */
   logAborted: () => Promise<void>;
 };
-
-/** How long a run that ended on its own, with asks or helpers pending, waits before it is woken with facts. */
-export const IMPLICIT_WAIT_MINUTES = 30;
 
 /**
  * runAgentLoop runs the agent over its wake until it yields. Messages that arrive between
@@ -36,7 +33,7 @@ export const IMPLICIT_WAIT_MINUTES = 30;
  * agent last yielded in this wake ends without a model call, as when a helper's report queues a
  * run behind one that already read it. A turn of text and no tool call is the agent's answer
  * (see send.ts replyWithText). A run that ends with asks or helpers pending records what it
- * waits on first, so their answer wakes it, or the facts do after IMPLICIT_WAIT_MINUTES. A yield
+ * waits on first, so their answer wakes it, or the facts do after `runtime.wait_backoff_minutes`. A yield
  * that leaves the job unanswered, with nothing pending to wake the agent, is answered once with
  * the reminder yieldReminder gives. A turn of only sends and steers, with any saves, ends the
  * run like a yield (see endsOnItsOwn).
@@ -74,7 +71,7 @@ export async function runAgentLoop(deps: AgentLoopDeps): Promise<void> {
       };
       if ((await runStep({ ...deps, executeTool: tracked }, response, stopped)) || (!stopped() && (await endsOnItsOwn(deps, outcomes)))) {
         if (!stopped()) {
-          await deps.watchPending(IMPLICIT_WAIT_MINUTES);
+          await deps.watchPending();
         }
         if (!stopped() && !reminded) {
           const unanswered = await deps.yieldReminder();

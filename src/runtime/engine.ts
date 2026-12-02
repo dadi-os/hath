@@ -36,7 +36,7 @@ import { stopAgent, type StopResult } from "./stop.js";
 import { HostSessions } from "./sessions.js";
 import { HelperReports } from "./helper-reports.js";
 import type { FileStore } from "./files.js";
-import { clearWatch, recordPendingWatch, watchOf } from "./watches.js";
+import { armImplicitWait, clearWatch, watchOf } from "./watches.js";
 import { yieldReminder } from "./yield-reminder.js";
 import { ToolDebounce } from "./tool-debounce.js";
 import { blockOpenJob, settleWakeJobs } from "./jobs.js";
@@ -287,7 +287,7 @@ export function createRuntime(opts: {
     answerByMinutes: opts.config.runtime.answer_by_minutes,
     log: opts.log,
     tickSeconds: opts.config.schedule.tick_seconds,
-    watches: { deliver: deliverDeps, nas: opts.nas },
+    watches: { deliver: deliverDeps, nas: opts.nas, backoff: opts.config.runtime.wait_backoff_minutes, log: opts.log },
     sweep: async (now) => {
       const swept = await sweepCaches(files, opts.config.files.cache_retention_days, now);
       opts.log.info({ code: "cache_swept", files: swept }, "cache sweep done");
@@ -612,7 +612,7 @@ export function createRuntime(opts: {
       woke: () => clearWatch(opts.db, agentId),
       replyWithText: (text: string) => replyWithText(toolContext(agentId), text),
       yieldReminder: () => yieldReminder({ db: opts.db, nas: opts.nas }, agentId, wakes.peek(agentId)?.jobId ?? null),
-      watchPending: (minutes: number) => recordPendingWatch(opts.db, opts.nas, agentId, wakes.peek(agentId)?.jobId ?? null, minutes),
+      watchPending: () => armImplicitWait({ db: opts.db, nas: opts.nas, log: opts.log }, agentId, wakes.peek(agentId)?.jobId ?? null, opts.config.runtime.wait_backoff_minutes),
       logAborted: helpers.logAborted,
     };
   }
