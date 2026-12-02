@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { AGENT_ID_PATTERN, agentIdSchema } from "../agent-id.js";
+import { HathError } from "../errors.js";
 import { fail, failWithoutAgentIdentity, ok, requireActiveAgent, requireWithinAgentMessageLimit, type ToolContext, type ToolExecResult } from "../tools/shared.js";
 import type { DwarTool } from "../types/domain.js";
 import { SEND_MESSAGE } from "../types/domain.js";
@@ -63,7 +64,14 @@ export async function runSend(ctx: ToolContext, raw: unknown): Promise<ToolExecR
     return fail("Not sent: you cannot send to yourself.");
   }
   if (to !== null) {
-    await requireActiveAgent(ctx.db, to);
+    try {
+      await requireActiveAgent(ctx.db, to);
+    } catch (err) {
+      if (err instanceof HathError && err.statusCode === 404) {
+        return fail(`Not sent: no agent is called "${to}". Address the agent that wrote to you by its id (the sender on its message), or "ankur".`);
+      }
+      throw err;
+    }
   }
   requireWithinAgentMessageLimit(to, input.content);
   const row = await deliverAgentMessage(deliverDeps(ctx), { fromAgentId: caller, toAgentId: to, content: input.content });

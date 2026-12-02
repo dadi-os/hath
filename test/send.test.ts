@@ -54,7 +54,7 @@ test("send_message takes no status and no requester", async () => {
   assert.equal(withStatus.isError, true);
   const toRequester = await executeTool(ctx, send("send_message", { to: "requester", content: "x" }));
   assert.equal(toRequester.isError, true);
-  assert.match(toRequester.content, /agent requester not found/, "requester is no address, only an agent id that does not exist");
+  assert.match(toRequester.content, /no agent is called "requester".*"ankur"/, "requester is no address: the refusal says whom to address");
   assert.equal((await handle.db.select().from(messages).where(eq(messages.fromAgentId, agentId))).length, 0);
   await runtime.waitUntilIdle();
 });
