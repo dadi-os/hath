@@ -176,6 +176,18 @@ async function setReminder(ctx: ToolContext, agentId: string, parsed: Input, act
     throw new ReminderError("missing_note", "note is needed for a new reminder: write what to do when it comes back, for yourself");
   }
   const title = parsed.title ?? existing?.title ?? null;
+  if (existing === undefined) {
+    const [twin] = await ctx.db
+      .select()
+      .from(reminders)
+      .where(and(eq(reminders.agentId, agentId), eq(reminders.active, true), eq(reminders.note, note)));
+    if (twin !== undefined) {
+      throw new ReminderError(
+        "duplicate",
+        `you already have this note as ${twin.title === null ? "a reminder" : `"${twin.title}"`} (${twin.id}, ${cadenceLabel(twin.recurrence, twin.runs)}); change that one by its title or id (every.at takes several times), or cancel it first`,
+      );
+    }
+  }
 
   let row: ReminderRow | undefined;
   if (existing === undefined) {

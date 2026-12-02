@@ -41,7 +41,7 @@ One tool, `action` = `set` (default) | `snooze` | `list` | `cancel`.
 
 Examples: `{in: "10m", note}` · `{at: "18:00", note}` · `{title: "Email triage", every: {days: "weekdays", at: "08:00"}, note}` · `{title: "reddit-sprint", every: {at: ["09:20", "13:10", "19:40"]}, note}` · `{title: "Code mail", every: {interval: "20m", max_runs: 3}, job: "continue", note}` · `{action: "snooze", title: "Email triage", in: "30m"}` · `{action: "cancel", title_prefix: "x-post-"}` · `{action: "list"}`.
 
-Set returns `{id, title, cadence, next_run: "Wed Dec 2 8:00 AM (in 15h 20m)", next_run_at: "2026-12-02T08:00:00-05:00", job, changed}`. A refusal carries a stable `code` in the tool_result log row (`invalid_request`, `invalid_when`, `invalid_cadence`, `missing_when`, `missing_note`, `time_passed`, `too_far`, `no_job`, `reminder_not_found`, `title_taken`) and a message that names the right call.
+Set returns `{id, title, cadence, next_run: "Wed Dec 2 8:00 AM (in 15h 20m)", next_run_at: "2026-12-02T08:00:00-05:00", job, changed}`. A refusal carries a stable `code` in the tool_result log row (`invalid_request`, `invalid_when`, `invalid_cadence`, `missing_when`, `missing_note`, `time_passed`, `too_far`, `no_job`, `reminder_not_found`, `title_taken`, `duplicate`) and a message that names the right call.
 
 ## HTTP API
 

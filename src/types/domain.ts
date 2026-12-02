@@ -171,7 +171,8 @@ export type ReminderErrorCode =
   | "too_far"
   | "no_job"
   | "reminder_not_found"
-  | "title_taken";
+  | "title_taken"
+  | "duplicate";
 
 /** The kind of a recurrence as the API names it. */
 export type RecurrenceKind = "daily" | "weekly" | "interval";

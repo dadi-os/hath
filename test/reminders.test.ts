@@ -129,7 +129,7 @@ test("cancel ends a cadence by title, a family by prefix, and only the caller's 
   const { runtime } = harness();
   const ctx = runtime.toolContext(agentId);
   for (const time of ["08:15", "11:30", "14:30"]) {
-    await executeTool(ctx, call("remind_me", { title: `x-post-${time.replace(":", "")}`, every: { at: time }, note: "Post." }));
+    await executeTool(ctx, call("remind_me", { title: `x-post-${time.replace(":", "")}`, every: { at: time }, note: `Post the ${time} item.` }));
   }
   await executeTool(ctx, call("remind_me", { title: "once", in: "1h", note: "x" }));
   assert.equal((await executeTool(runtime.toolContext(otherId), call("remind_me", { action: "cancel", title: "once" }))).isError, true, "not another's");
@@ -296,4 +296,21 @@ test("a one-shot set outside any job wakes the agent in a fresh job with its not
   assert.equal(job?.requesterId, agentId);
   assert.match(turnTexts(requests[0]!).join("\n"), /\[Reminder\] Read the class page\./);
   assert.equal((await handle.db.select().from(reminders)).length, 0);
+});
+
+test("a new reminder with the same note as an active one is refused and names it, so one duty stays one reminder", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
+  const { runtime } = harness();
+  const ctx = runtime.toolContext(agentId);
+  const first = JSON.parse((await executeTool(ctx, call("remind_me", { title: "x-replies", every: { at: "09:30" }, note: "Reply session." }))).content);
+  const twin = await executeTool(ctx, call("remind_me", { title: "x-replies-1330", every: { at: "13:30" }, note: "Reply session." }));
+  assert.equal(twin.isError, true);
+  assert.match(twin.content, new RegExp(`you already have this note as "x-replies" \\(${first.id}, daily 9:30 AM\\); change that one`));
+  assert.equal(twin.audit.code, "duplicate");
+  const widened = await executeTool(ctx, call("remind_me", { title: "x-replies", every: { at: ["09:30", "13:30"] } }));
+  assert.equal(JSON.parse(widened.content).cadence, "daily 9:30 AM, 1:30 PM");
+  await executeTool(ctx, call("remind_me", { action: "cancel", title: "x-replies" }));
+  assert.equal((await executeTool(ctx, call("remind_me", { title: "again", every: { at: "10:00" }, note: "Reply session." }))).isError, false, "a cancelled one does not block");
+  await runtime.waitUntilIdle();
 });
