@@ -57,6 +57,8 @@ Migrations run schema SQL. The tool registry is a code file, so there is nothing
 | `ci.yml` → `ci` | PR + push to `main` | Postgres service, migrate, `npm test`, build images |
 | `ci.yml` → `publish` | `main` after `ci` | Push `ghcr.io/<owner>/hath:{latest,sha}` |
 
+**Deploying to the box.** Hath is pinned to a sha tag by quadlet drop-ins, `/etc/containers/systemd/hath.container.d/10-pin.conf` and `hath-migrate.container.d/10-pin.conf` (`[Container]` `Image=ghcr.io/dadi-os/hath:<sha>`), so `podman auto-update` and Nas `POST /pull_updates` leave it alone. To deploy a release: pull `ghcr.io/dadi-os/hath:<new sha>`, set `Image=` in both drop-ins to it, `systemctl daemon-reload`, then restart `hath-migrate.service` and then `hath.service`, at a moment when no reminder is due within 10 minutes. To roll back, set the previous sha the same way. To return to `:latest` and auto-update, delete both drop-ins, `daemon-reload` and restart the two units.
+
 ## Logging / error codes
 
 Logs follow the nas JSON contract (`service=hath`, request summary, `code` on errors). Default Fastify access logging is off.
