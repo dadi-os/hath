@@ -287,7 +287,9 @@ test("timing: an agent with ~12k activity rows and ~2k thread messages", async (
         'usage', jsonb_build_object('input_tokens', 1, 'output_tokens', 1, 'cache_creation_input_tokens', 0, 'cache_read_input_tokens', 0))
     from r cross join generate_series(0, 2) k
   `;
-  await handle.sql`analyze agent_logs; analyze messages; analyze runs`;
+  await handle.sql`analyze agent_logs`;
+  await handle.sql`analyze messages`;
+  await handle.sql`analyze runs`;
   const app = await appWith();
   try {
     const timed = async (label: string, url: string) => {
