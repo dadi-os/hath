@@ -186,7 +186,7 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
     await requireAgent(app.db, id);
     const wake = await requireWake(app.db, id, wake_id);
     const [record] = await loadWakeRecords(app.db, id, [wake]);
-    return { wake: record, entries: await loadWakeEntries(app.db, wake) };
+    return { wake: record, entries: await loadWakeEntries(app.db, wake), in_flight: wake.endedAt === null ? app.runtime.thoughts.inFlight(id, wake.id) : null };
   });
 
   app.post("/agents/:id/stop", async (request) => {

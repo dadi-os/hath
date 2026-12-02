@@ -46,7 +46,21 @@ export type RuntimeEvent =
    * A working agent's model call is thinking: `text` is the tail of the call's summarized thinking so
    * far (see presence-feed.ts ThoughtFeed); `step` counts the wake's model calls from 1. At most once a second per agent.
    */
-  | { type: "agent_thought"; agent_id: string; wake_id: string; step: number; text: string; at: string }
+  | {
+      type: "agent_thought";
+      agent_id: string;
+      wake_id: string;
+      step: number;
+      /** The tail of the step's thinking, one line, at most 280 characters. */
+      text: string;
+      /** The step's whole summarized thinking so far, its newest 32 KB. */
+      thinking: string;
+      /** 1, 2, 3 … per step; a newer seq replaces what a client holds. */
+      seq: number;
+      /** Present on the first event after a retried model call started the step over. */
+      reset?: true;
+      at: string;
+    }
   /** A running wake did more; sent at most once a second per wake, with its current counts. */
   | { type: "wake_activity"; agent_id: string; wake_id: string; counts: WakeCounts }
   /** A router run began; `run_id` ties it to its `router_finished` or `router_failed`, and runs can overlap. */

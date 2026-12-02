@@ -131,10 +131,11 @@ test("a running agent is working with its step in flight, and agent_presence fol
   await app.close();
 });
 
-test("a step's streamed thinking goes out as agent_thought, and the response row is written whole as before", async () => {
+test("a step's streamed thinking goes out as agent_thought and reads whole from the running wake, and the response row is written whole as before", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "thinker", systemPrompt: "thinks", icon: "brain" });
   let wakeId: string | null = null;
+  let midStep: { in_flight: { step: number; thinking: string; started_at: string } | null } | undefined;
   const { app, runtime } = await appWith(
     mockDwar({
       agent: async (_request, _signal, hooks) => {
@@ -142,6 +143,7 @@ test("a step's streamed thinking goes out as agent_thought, and the response row
         hooks?.onThinking("**Checking the syllabus**\n\n");
         hooks?.onThinking("The exam is on Friday.");
         await new Promise((resolve) => setTimeout(resolve, 50));
+        midStep = (await app.inject({ method: "GET", url: `/agents/thinker/wakes/${wakeId}` })).json();
         return {
           provider: "anthropic",
           content: [
@@ -166,10 +168,14 @@ test("a step's streamed thinking goes out as agent_thought, and the response row
 
   assert.ok(wakeId !== null);
   assert.deepEqual(
-    thoughts.map((event) => [event.agent_id, event.wake_id, event.step, event.text]),
-    [["thinker", wakeId, 1, "**Checking the syllabus** The exam is on Friday."]],
-    "deltas that arrive together go out as one thought on one line",
+    thoughts.map((event) => [event.agent_id, event.wake_id, event.step, event.seq, event.text, event.thinking]),
+    [["thinker", wakeId, 1, 1, "**Checking the syllabus** The exam is on Friday.", "**Checking the syllabus**\n\nThe exam is on Friday."]],
+    "deltas that arrive together go out as one thought: the tail on one line, and the whole text",
   );
+  assert.equal(midStep?.in_flight?.step, 1);
+  assert.equal(midStep?.in_flight?.thinking, "**Checking the syllabus**\n\nThe exam is on Friday.", "a running wake shows its step's whole thinking");
+  const after = (await app.inject({ method: "GET", url: `/agents/thinker/wakes/${wakeId}` })).json() as { in_flight: unknown };
+  assert.equal(after.in_flight, null, "an ended wake has nothing in flight");
   const logs = (await app.inject({ method: "GET", url: "/agents/thinker/logs?event=response" })).json() as { logs: { payload: { content: unknown[] } }[] };
   assert.deepEqual(logs.logs[0]?.payload.content[0], { type: "thinking", thinking: "**Checking the syllabus**\n\nThe exam is on Friday.", signature: "sig" });
   await app.close();

@@ -96,10 +96,13 @@ export class PresenceFeed {
 }
 
 /** How often one agent may emit `agent_thought`. */
-export const THOUGHT_INTERVAL_MS = 1000;
+export const THOUGHT_INTERVAL_MS = 250;
 
-/** The most characters of thinking one `agent_thought` carries: the tail of the step's so far. */
+/** The most characters of thinking the `text` tail of one `agent_thought` carries. */
 export const THOUGHT_CHARS = 280;
+
+/** The most bytes (UTF-8) of a step's thinking that `agent_thought.thinking` and `in_flight.thinking` carry: the newest. */
+export const THINKING_MAX_BYTES = 32 * 1024;
 
 /**
  * thoughtTail is the last {@link THOUGHT_CHARS} characters of `thinking` on one line, cut at a word
@@ -118,16 +121,45 @@ export function thoughtTail(thinking: string): string | null {
   return `…${space >= 0 && space < 40 ? tail.slice(space + 1) : tail}`;
 }
 
+/** newestBytes is the end of `text` that fits in `max` UTF-8 bytes, cut at a character. */
+export function newestBytes(text: string, max: number): string {
+  if (Buffer.byteLength(text) <= max) {
+    return text;
+  }
+  let kept = text.slice(-max);
+  while (Buffer.byteLength(kept) > max) {
+    kept = kept.slice(1);
+  }
+  return kept;
+}
+
 /** One agent's model call in flight, as its thoughts go out; the handle its hooks report through. */
-export type ThoughtStep = { agentId: string; wakeId: string; step: number; thinking: string; timer: NodeJS.Timeout | undefined };
+export type ThoughtStep = {
+  agentId: string;
+  wakeId: string;
+  step: number;
+  startedAt: Date;
+  /** The call's summarized thinking so far, the newest {@link THINKING_MAX_BYTES}. */
+  thinking: string;
+  /** The number of the step's last event, from 1; 0 before the first and after a retry. */
+  seq: number;
+  /** True from a retry until the next event, which tells clients to start the step again. */
+  reset: boolean;
+  timer: NodeJS.Timeout | undefined;
+};
+
+/** The step an agent's running wake has in flight, as `GET /agents/:id/wakes/:wake_id` shows it. */
+export type InFlightThought = { step: number; thinking: string; started_at: string };
 
 /**
  * ThoughtFeed sends `agent_thought` events while an agent's model call streams its summarized
- * thinking: at most one per agent per interval, leading and trailing, so the newest text goes out,
- * each carrying the tail of the step's thinking so far (see thoughtTail). `step` counts the wake's
- * model calls from 1. Nothing is stored: the step's thinking is written whole with its response row,
- * as before. A call that ends drops its pending event, so a finished step never sends a late thought;
- * a retried attempt starts its text again.
+ * thinking: at most one per agent per interval, leading and trailing, so the newest text goes out.
+ * Each carries the step's whole thinking so far (`thinking`, its newest 32 KB), a tail of it for
+ * older clients (`text`, see thoughtTail), and `seq` from 1 per step; the first after a retried
+ * attempt carries `reset: true` and `seq` 1. `step` counts the wake's model calls from 1. Only the
+ * call in flight is held, one buffer per agent, dropped when the call ends; its thinking is written
+ * whole with its response row, as before. A call that ends drops its pending event, so a finished
+ * step never sends a late thought.
  */
 export class ThoughtFeed {
   private readonly steps = new Map<string, ThoughtStep>();
@@ -151,7 +183,7 @@ export class ThoughtFeed {
     }
     const number = (this.wakeSteps.get(wakeId) ?? 0) + 1;
     this.wakeSteps.set(wakeId, number);
-    const step: ThoughtStep = { agentId, wakeId, step: number, thinking: "", timer: undefined };
+    const step: ThoughtStep = { agentId, wakeId, step: number, startedAt: new Date(), thinking: "", seq: 0, reset: false, timer: undefined };
     this.steps.set(agentId, step);
     return step;
   }
@@ -161,7 +193,7 @@ export class ThoughtFeed {
     if (this.steps.get(step.agentId) !== step) {
       return;
     }
-    step.thinking += delta;
+    step.thinking = newestBytes(step.thinking + delta, THINKING_MAX_BYTES);
     if (step.timer !== undefined) {
       return;
     }
@@ -173,12 +205,14 @@ export class ThoughtFeed {
     step.timer.unref();
   }
 
-  /** retried voids what the failed attempt streamed: the call's text starts again. */
+  /** retried voids what the failed attempt streamed: the step starts again, and its next event says so. */
   retried(step: ThoughtStep): void {
     step.thinking = "";
+    step.seq = 0;
+    step.reset = true;
   }
 
-  /** stepEnded drops the call and its pending event. */
+  /** stepEnded drops the call, its buffer and its pending event. */
   stepEnded(step: ThoughtStep): void {
     if (step.timer !== undefined) {
       clearTimeout(step.timer);
@@ -194,6 +228,15 @@ export class ThoughtFeed {
     this.wakeSteps.delete(wakeId);
   }
 
+  /** inFlight is the step `agentId` has in flight in wake `wakeId`, or null when it has none. */
+  inFlight(agentId: string, wakeId: string): InFlightThought | null {
+    const step = this.steps.get(agentId);
+    if (step === undefined || step.wakeId !== wakeId) {
+      return null;
+    }
+    return { step: step.step, thinking: step.thinking, started_at: step.startedAt.toISOString() };
+  }
+
   private emit(step: ThoughtStep): void {
     if (this.steps.get(step.agentId) !== step) {
       return;
@@ -202,7 +245,20 @@ export class ThoughtFeed {
     if (text === null) {
       return;
     }
+    step.seq += 1;
+    const reset = step.reset;
+    step.reset = false;
     this.lastSent.set(step.agentId, Date.now());
-    this.events.emit({ type: "agent_thought", agent_id: step.agentId, wake_id: step.wakeId, step: step.step, text, at: new Date().toISOString() });
+    this.events.emit({
+      type: "agent_thought",
+      agent_id: step.agentId,
+      wake_id: step.wakeId,
+      step: step.step,
+      text,
+      thinking: step.thinking,
+      seq: step.seq,
+      ...(reset ? { reset: true as const } : {}),
+      at: new Date().toISOString(),
+    });
   }
 }
