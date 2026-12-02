@@ -134,7 +134,7 @@ test("POST /router composes system doctrine, charter, identity, and roots; offer
   const charter = readFileSync(join(config.serviceRoot, "prompts/router.md"), "utf8").trim();
   assert.ok(system.startsWith(`${doctrine}\n\n${charter}\n\n`));
   assert.match(system, /Agent directory: [^\n]*\n- finance-specialist\n {2}\(no description yet\) Owns Ankur's money\./);
-  assert.doesNotMatch(system, /finance-worker/);
+  assert.match(system, /\n- finance-worker-1\n/, "every active agent is listed, workers included");
   assert.match(String(request.messages.at(-1)?.content), /^\[From: Ankur · \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}\]\nhi$/);
 
   const names = (request.tools ?? []).map((tool) => tool.name).sort();

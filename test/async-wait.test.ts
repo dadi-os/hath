@@ -208,7 +208,7 @@ test("a watch survives a runtime restart and still falls due", async () => {
   await second.runtime.scheduler.tick(new Date(Date.now() + 2 * 60_000));
   await second.runtime.waitUntilIdle();
 
-  assert.match(second.runtime.transcript.transcriptFor("waiter").at(-1)?.content ?? "", /^Your wait timed out after \d+ minutes with nothing from what you waited on\.\n- other: /);
+  assert.match(second.runtime.transcript.transcriptFor("waiter").at(-1)?.content ?? "", /^Your wait timed out after \d+ minutes with nothing from what you waited on \(check-in 1 of \d+\)\.\n- other: /);
 });
 
 test("a message from the agent waited on wakes the agent and drops the watch", async () => {
