@@ -188,7 +188,7 @@ export function createRuntime(opts: {
       wake.jobId = origin.jobId;
       wake.jobIsNew = origin.jobIsNew === true;
     }
-    track(runAgent(agentId, release));
+    track(runAgent(agentId, release, interrupts.generation(agentId)));
     return wake.id;
   }
 
@@ -357,14 +357,18 @@ export function createRuntime(opts: {
    * Acquire the run lock and run the agent's loop. `releaseWake` is this run's hold on the
    * agent's wake, taken when the run was queued and released last. The run that holds the wake
    * last settles the jobs the wake left open before releasing it (see settleJobs); a failure is
-   * logged, since the wake must still release. A run that failed, or found the agent missing or
+   * logged, since the wake must still release. A run queued before a stop of the agent is dropped when it gets the lock, so a stop holds until something new is addressed to it. A run that failed, or found the agent missing or
    * retired, is reported and not retried. Runs wait for the lock without a deadline, so no
    * queued wake is dropped.
    */
-  async function runAgent(agentId: string, releaseWake: () => void): Promise<void> {
+  async function runAgent(agentId: string, releaseWake: () => void, queuedAt: number): Promise<void> {
     let release: (() => void) | undefined;
     try {
       release = await locks.acquire(agentId, null);
+      if (interrupts.heldSince(agentId, queuedAt)) {
+        opts.log.info({ code: "run_held", agentId }, "queued run dropped: the agent was stopped after it was queued");
+        return;
+      }
       presence.runStarted(agentId);
       events.emit({ type: "run_started", agent_id: agentId, at: new Date().toISOString() });
       try {

@@ -10,6 +10,7 @@ export class Interrupts {
   private readonly running = new Set<string>();
   private readonly aborts = new Map<string, AbortController>();
   private readonly stops = new Set<string>();
+  private readonly holds = new Map<string, number>();
 
   /** enter marks the agent's loop as running. */
   enter(agentId: string): void {
@@ -48,6 +49,21 @@ export class Interrupts {
     this.stops.add(agentId);
     this.preempt(agentId);
     return true;
+  }
+
+  /** hold counts the stops of the agent so far; a run queued under an earlier count was queued before a stop and must not start (see heldSince). */
+  hold(agentId: string): void {
+    this.holds.set(agentId, this.generation(agentId) + 1);
+  }
+
+  /** generation is the agent's stop count now, taken when a run is queued. */
+  generation(agentId: string): number {
+    return this.holds.get(agentId) ?? 0;
+  }
+
+  /** heldSince is true when the agent was stopped after a run queued at `generation`. */
+  heldSince(agentId: string, generation: number): boolean {
+    return this.generation(agentId) !== generation;
   }
 
   /** isStopped is true after a stop of the agent's running loop. */
