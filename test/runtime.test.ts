@@ -8,6 +8,8 @@ import {
   MANAGE_AGENT,
   MODIFY_AGENT_PROMPT,
   SEND_MESSAGE,
+  type DwarChatRequest,
+  type DwarSystemBlock,
 } from "../src/types/domain.js";
 import { currentRequester, insertMessage } from "../src/db/messages.js";
 import { assembleContext } from "../src/runtime/context.js";
@@ -30,6 +32,7 @@ import {
   openTestDb,
   resetRuntime,
   silentLog,
+  systemText,
   testConfig,
   toolUse,
   wideWindow,
@@ -1241,11 +1244,11 @@ test("get_logs searches, clips long strings, and pages back with next_before", a
   assert.ok(older.logs.length > 0);
 });
 
-test("every agent's system lists the standing agents with their directory entries, and an agent sets its own entry in the template", async () => {
+test("every agent's system lists every active agent, reader and workers included, and an agent sets its own entry in the template", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const browserId = await insertAgent(handle.db, { id: "dir-browser-manager", systemPrompt: "You run browsers." });
   const ownerId = await insertAgent(handle.db, { id: "dir-course-owner", systemPrompt: "You own a course." });
-  const childId = await insertAgent(handle.db, { id: "dir-course-helper", systemPrompt: "You help.", parentAgentId: ownerId });
+  await insertAgent(handle.db, { id: "dir-course-helper", systemPrompt: "You help.", parentAgentId: ownerId });
   await insertAgent(handle.db, { id: "dir-browser-worker-1", systemPrompt: "One job.", parentAgentId: browserId });
   const runtime = createRuntime({ db: handle.db, dwar: mockDwar({}), yaad: mockYaad(), ghar: mockGhar(), nas: mockNas(), config, log: silentLog });
   const modify = (input: Record<string, unknown>) =>
@@ -1258,15 +1261,17 @@ test("every agent's system lists the standing agents with their directory entrie
   assert.equal(set.isError, false, set.content);
 
   const ctx = await assembleContext({ window: wideWindow, continuation: null, db: handle.db, serviceRoot: config.serviceRoot, agentId: ownerId, transcript: new TranscriptStore() });
-  assert.match(ctx.system, /- dir-browser-manager\n {2}Owns: Every browser\.\n {2}Ask for: a browser worker for a site you name\./);
-  assert.match(ctx.system, /- dir-course-helper \(your child\)\n {2}\(no description yet\) You help\./);
-  assert.doesNotMatch(ctx.system, /- dir-course-owner\n/, "an agent is not listed in its own directory");
-  assert.doesNotMatch(ctx.system, /dir-browser-worker-1/);
-  assert.match(ctx.system, /You have no directory entry yet/);
+  const text = systemText(ctx.system);
+  assert.match(text, /- dir-browser-manager\n {2}Owns: Every browser\.\n {2}Ask for: a browser worker for a site you name\./);
+  assert.match(text, /- dir-course-helper\n {2}\(no description yet\) You help\./);
+  assert.match(text, /- dir-course-owner\n {2}\(no description yet\) You own a course\./, "the reader is listed too");
+  assert.match(text, /- dir-browser-worker-1\n/, "workers are listed");
+  assert.deepEqual([...text.matchAll(/^- (dir-[a-z0-9-]+)$/gm)].map((hit) => hit[1]), ["dir-browser-manager", "dir-browser-worker-1", "dir-course-helper", "dir-course-owner"]);
+  assert.doesNotMatch(text, /your child|your parent|You have no directory entry yet/);
 
   const own = await assembleContext({ window: wideWindow, continuation: null, db: handle.db, serviceRoot: config.serviceRoot, agentId: browserId, transcript: new TranscriptStore() });
-  assert.match(own.system, /Your directory entry, which every agent sees:\nOwns: Every browser\./);
-  void childId;
+  const shared = (system: DwarChatRequest["system"]) => (system as DwarSystemBlock[])[0]!.text;
+  assert.equal(shared(own.system), shared(ctx.system));
 });
 
 test("get_logs defaults to the caller and reads any agent", async () => {
@@ -1395,7 +1400,7 @@ test("a failed run is reported to the parent and wakes it", async () => {
     db: handle.db,
     dwar: mockDwar({
       agent: async (request) => {
-        if (request.system.includes(`Your agent id is ${childId}.`)) {
+        if (systemText(request.system).includes(`You are \`${childId}\`.`)) {
           throw new Error("Dwar is unreachable");
         }
         conversed.push(JSON.stringify(request.messages));
@@ -1455,7 +1460,7 @@ test("a run that fails on Ankur's job sends him nothing: hath logs its own failu
     db: handle.db,
     dwar: mockDwar({
       agent: async (request) => {
-        if (request.system.includes(`Your agent id is ${childId}.`)) {
+        if (systemText(request.system).includes(`You are \`${childId}\`.`)) {
           throw new Error("quota exceeded");
         }
         return yieldTurn();
@@ -1529,7 +1534,7 @@ test("the same failure on every wake is reported once to a waiting agent until a
     db: handle.db,
     dwar: mockDwar({
       agent: async (request) => {
-        if (request.system.includes(`Your agent id is ${childId}.`) && broken) {
+        if (systemText(request.system).includes(`You are \`${childId}\`.`) && broken) {
           call += 1;
           throw new Error(`credit balance is too low, request_id req_${call}abc`);
         }

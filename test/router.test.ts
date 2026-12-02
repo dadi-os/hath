@@ -19,6 +19,7 @@ import {
   openTestDb,
   resetRuntime,
   silentLog,
+  systemText,
   testConfig,
   toolUse,
   yieldTurn,
@@ -128,7 +129,7 @@ test("POST /router composes system doctrine, charter, identity, and roots; offer
   assert.deepEqual((res.json() as RoutedBody).messages, []);
 
   const request = dwar.completeCalls[0]!;
-  const system = request.system;
+  const system = systemText(request.system);
   const doctrine = readFileSync(join(config.serviceRoot, "prompts/system.md"), "utf8").trim();
   const charter = readFileSync(join(config.serviceRoot, "prompts/router.md"), "utf8").trim();
   assert.ok(system.startsWith(`${doctrine}\n\n${charter}\n\n`));

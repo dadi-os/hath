@@ -45,12 +45,10 @@ function task(address: string, extra: Partial<HelperTask> = {}): HelperTask {
 const idle: PresenceFacts = { working: false, run: undefined, job: null, watch: undefined, tasks: [], standing: null };
 
 test("every tool an agent holds has an activity sentence", () => {
-  for (const agentId of ["finance-specialist", "browser-worker-site-1"]) {
-    const missing = agentTools(agentId)
-      .map((tool) => tool.name)
-      .filter((name) => TOOL_ACTIVITY[name] === undefined);
-    assert.deepEqual(missing, [], agentId);
-  }
+  const missing = agentTools()
+    .map((tool) => tool.name)
+    .filter((name) => TOOL_ACTIVITY[name] === undefined);
+  assert.deepEqual(missing, []);
 });
 
 test("activity sentences come from the call's own arguments, one clipped line each", () => {

@@ -28,7 +28,7 @@
 
 import { randomUUID } from "node:crypto";
 import { HathError } from "../errors.js";
-import { YIELD, type DwarMessage, type DwarTool, type DwarToolResultBlock, type DwarToolUseBlock, type DwarUsage } from "../types/domain.js";
+import { YIELD, type DwarChatRequest, type DwarMessage, type DwarTool, type DwarToolResultBlock, type DwarToolUseBlock, type DwarUsage } from "../types/domain.js";
 import { resultPath, savesResult } from "./files.js";
 import { formatActions, resultText } from "./record.js";
 
@@ -123,6 +123,11 @@ export const TRIMMED_TURN =
 const TRIMMED_ACTIONS =
   "Actions those dropped steps took, from hath's tool log. They ran; never redo one:";
 
+/** systemChars is the characters of a system, a string or its blocks. */
+export function systemChars(system: DwarChatRequest["system"]): number {
+  return typeof system === "string" ? system.length : system.reduce((sum, block) => sum + block.text.length, 0);
+}
+
 /**
  * Characters per token of prose (messages, thinking) when estimating what Hath has
  * not seen measured: a step since the last call, the first call, and the
@@ -209,7 +214,7 @@ export class Wake {
   jobId: string | null = null;
   /** True when the wake's reason opened its job. */
   jobIsNew = false;
-  private frozenSystem: string | null = null;
+  private frozenSystem: DwarChatRequest["system"] | null = null;
   private thread: DwarMessage[] | null = null;
   private seenThrough = 0;
   private readonly turns: WakeTurn[] = [];
@@ -277,14 +282,14 @@ export class Wake {
    * stays put for the whole wake, so a prompt change (modify_agent_prompt, a new child)
    * lands at the next wake instead of invalidating every cached step of this one.
    */
-  begin(system: string, thread: DwarMessage[], throughSeq: number): void {
+  begin(system: DwarChatRequest["system"], thread: DwarMessage[], throughSeq: number): void {
     this.frozenSystem = system;
     this.thread = thread;
     this.seenThrough = throughSeq;
   }
 
   /** The system frozen when the wake began. */
-  get system(): string {
+  get system(): DwarChatRequest["system"] {
     if (this.frozenSystem === null) {
       throw new Error("wake has not begun");
     }
@@ -460,7 +465,7 @@ export class Wake {
   fit(tools: DwarTool[]): void {
     const base =
       this.baseTokens ??
-      Math.ceil(this.system.length / PROSE_CHARS_PER_TOKEN) +
+      Math.ceil(systemChars(this.system) / PROSE_CHARS_PER_TOKEN) +
         Math.ceil(JSON.stringify(tools).length / DATA_CHARS_PER_TOKEN) +
         this.frozenThread().reduce((sum, message) => sum + messageTokens(message), 0);
     if (base + this.viewTokens() > this.limits.promptCeilingTokens) {

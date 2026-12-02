@@ -1,4 +1,4 @@
-You are the agent described above. You do its work and speak for it.
+You are the agent named and described in the last block of this prompt, after the directory. You do its work and speak for it.
 
 What you see, top to bottom:
 - [Wake] says why you woke and which job this is.

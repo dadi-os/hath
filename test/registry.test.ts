@@ -32,21 +32,17 @@ test("removed tools are not in the registry", () => {
   }
 });
 
-test("every agent holds every registry tool, whatever its id", () => {
-  for (const agentId of ["career-manager", "browser-worker-1", "anyone"]) {
-    const held = new Set(agentTools(agentId).map((tool) => tool.name));
-    for (const tool of allTools()) {
-      assert.ok(held.has(tool.name), `${agentId} lacks ${tool.name}`);
-    }
+test("every agent holds every registry tool", () => {
+  const held = new Set(agentTools().map((tool) => tool.name));
+  for (const tool of allTools()) {
+    assert.ok(held.has(tool.name), `lacks ${tool.name}`);
   }
 });
 
-test("an agent's tool names are unique, and a worker has no ingest_memory while other agents have it", () => {
-  const names = agentTools("anyone").map((tool) => tool.name);
+test("an agent's tool names are unique and include ingest_memory", () => {
+  const names = agentTools().map((tool) => tool.name);
   assert.equal(new Set(names).size, names.length);
-  const holds = (agentId: string) => agentTools(agentId).some((tool) => tool.name === "ingest_memory");
-  assert.equal(holds("browser-worker-1"), false);
-  assert.equal(holds("career-manager"), true);
+  assert.ok(names.includes("ingest_memory"));
 });
 
 test("the router holds only the registry tools it names, and cannot find files or search the web", () => {
@@ -76,7 +72,7 @@ test("every tool system.md names exists in an agent's tool set", () => {
   const text = readFileSync(new URL("../prompts/system.md", import.meta.url), "utf8");
   const names = mentionedTools(text, /`([a-z]+(?:_[a-z]+)+)`/g);
   assert.ok(names.length > 10, "the scan found the prompt's tools");
-  const held = new Set(agentTools("anyone").map((tool) => tool.name));
+  const held = new Set(agentTools().map((tool) => tool.name));
   assert.deepEqual(names.filter((name) => !held.has(name)), []);
 });
 

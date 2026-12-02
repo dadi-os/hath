@@ -4,30 +4,17 @@ import type { Db } from "../db/client.js";
 import { agents, jobs } from "../db/schema.js";
 import { HathError } from "../errors.js";
 import type { DwarChatRequest, DwarMessage } from "../types/domain.js";
-import { directoryBlock, ownDescriptionLine } from "./directory.js";
+import { directoryBlock } from "./directory.js";
 import type { TranscriptEntry, TranscriptStore } from "./transcript.js";
-import { DATA_CHARS_PER_TOKEN, PROSE_CHARS_PER_TOKEN, type WakeTurn } from "./wake.js";
+import { DATA_CHARS_PER_TOKEN, PROSE_CHARS_PER_TOKEN, systemChars, type WakeTurn } from "./wake.js";
 import { OPEN_STATES } from "./jobs.js";
-import { agentTools, routerTools, WORKER_ID } from "./tool-set.js";
+import { agentTools, routerTools } from "./tool-set.js";
 import { continuedTurns } from "./continuation.js";
 import { loadPrompt } from "../prompts.js";
 
-/**
- * lineageBlock states runtime facts the model cannot know on its own: who it is
- * and its parent. How the loop works, messaging discipline, and the rest of the standing
- * doctrine live in the agent doctrine (`prompts/agent.md`, a cached system block of every agent step, see dwar/client.ts) —
- * deliberately not restated here, so there is one source of truth.
- */
-function lineageBlock(agentId: string | null, parentAgentId: string | null): string {
-  if (agentId === null) {
-    return "You are the router: Ankur's translator into the org, not an agent. You share his identity (null), so every message you send arrives as his, and root agents are your direct children.";
-  }
-  const parentLine =
-    parentAgentId === null
-      ? "You are a root agent: your parent is the router."
-      : `Your parent is ${parentAgentId}.`;
-  return `Your agent id is ${agentId}.\n${parentLine}`;
-}
+/** What the router knows of itself; an agent's first line is "You are `<id>`." (see composeSystem). */
+const ROUTER_IDENTITY =
+  "You are the router: Ankur's translator into the org, not an agent. You share his identity (null), so every message you send arrives as his, and root agents are your direct children.";
 
 /**
  * An assembled request: its system and tools, the thread the agent reads, and the newest
@@ -49,24 +36,23 @@ export type AssembledContext = Omit<DwarChatRequest, "tool_choice" | "messages">
 };
 
 /**
- * hath's system for an identity, in order: the system doctrine
- * (`prompts/system.md`, shared by everyone), the charter (an agent's stored
- * prompt, or `prompts/router.md` for the router), lineage facts with the agent's own
- * directory entry, then the agent directory: every active agent other than workers,
- * each with the description it wrote (see directory.ts), so an agent knows who owns
- * what across the org, not only its own children. Workers come and go within a wake,
- * and listing them would change every system with each spawn and retire, so no cached
- * prompt would survive to the next wake; `list_agents` shows them.
+ * hath's system for an identity.
+ *
+ * An agent's is two cached blocks. The shared block is byte-identical for every agent: the system
+ * doctrine (`prompts/system.md`), the agent doctrine (`prompts/agent.md`), then the agent directory
+ * (every active agent, the reader included, sorted by id, see directory.ts). The agent's own block
+ * follows: "You are `<id>`." and its charter (the stored prompt). Nothing in the shared block
+ * depends on who reads it, so one cache entry serves all agents after the tools.
+ *
+ * The router's is one string: `system.md`, `router.md`, its identity line, the directory.
  */
 async function composeSystem(
   db: Db,
   serviceRoot: string,
   /** Null is the router. */
   agentId: string | null,
-): Promise<string> {
+): Promise<DwarChatRequest["system"]> {
   let charter: string;
-  let parentAgentId: string | null = null;
-  let description: string | null = null;
   if (agentId === null) {
     charter = loadPrompt(serviceRoot, "router.md");
   } else {
@@ -76,29 +62,23 @@ async function composeSystem(
       throw new HathError(404, "not_found", `agent ${agentId} not found`);
     }
     charter = agent.systemPrompt;
-    parentAgentId = agent.parentAgentId;
-    description = agent.description;
   }
 
-  const standing = (
+  const directory = directoryBlock(
     await db
-      .select({
-        id: agents.id,
-        description: agents.description,
-        systemPrompt: agents.systemPrompt,
-        parentAgentId: agents.parentAgentId,
-      })
+      .select({ id: agents.id, description: agents.description, systemPrompt: agents.systemPrompt })
       .from(agents)
       .where(eq(agents.active, true))
-      .orderBy(asc(agents.id))
-  ).filter((agent) => !WORKER_ID.test(agent.id));
+      .orderBy(asc(agents.id)),
+  );
 
+  if (agentId === null) {
+    return [loadPrompt(serviceRoot, "system.md"), charter, ROUTER_IDENTITY, directory].join("\n\n");
+  }
   return [
-    loadPrompt(serviceRoot, "system.md"),
-    charter,
-    agentId === null ? lineageBlock(agentId, parentAgentId) : `${lineageBlock(agentId, parentAgentId)}\n${ownDescriptionLine(description)}`,
-    directoryBlock(standing, agentId, parentAgentId),
-  ].join("\n\n");
+    { type: "text", text: [loadPrompt(serviceRoot, "system.md"), loadPrompt(serviceRoot, "agent.md"), directory].join("\n\n"), cache: true },
+    { type: "text", text: `You are \`${agentId}\`.\n\n${charter}`, cache: true },
+  ];
 }
 
 /** How much of an agent's thread its window holds beside the messages of its open jobs. */
@@ -195,7 +175,7 @@ export function threadWindow(
 /**
  * An agent's request: its system, then its thread window (see threadWindow), no wider than
  * the room the budget leaves after the system and the tools. Messages that left the window
- * are reached through get_logs and memory. The Dwar client adds the agent doctrine after it (see dwar/client.ts agentBody).
+ * are reached through get_logs and memory.
  * For a wake that continues a job, the job's earlier steps come with it (see continuation.ts).
  */
 export async function assembleContext(opts: {
@@ -209,7 +189,7 @@ export async function assembleContext(opts: {
 }): Promise<AssembledContext> {
   const system = await composeSystem(opts.db, opts.serviceRoot, opts.agentId);
   const thread = opts.transcript.transcriptFor(opts.agentId);
-  const tools = agentTools(opts.agentId);
+  const tools = agentTools();
   const openJobIds = new Set(
     (
       await opts.db
@@ -218,7 +198,7 @@ export async function assembleContext(opts: {
         .where(and(eq(jobs.agentId, opts.agentId), inArray(jobs.state, [...OPEN_STATES])))
     ).map((row) => row.id),
   );
-  const fixedTokens = Math.ceil(system.length / PROSE_CHARS_PER_TOKEN) + Math.ceil(JSON.stringify(tools).length / DATA_CHARS_PER_TOKEN);
+  const fixedTokens = Math.ceil(systemChars(system) / PROSE_CHARS_PER_TOKEN) + Math.ceil(JSON.stringify(tools).length / DATA_CHARS_PER_TOKEN);
   const roomChars = Math.floor(Math.max(0, opts.window.budgetTokens - fixedTokens) * PROSE_CHARS_PER_TOKEN);
   const shown = threadWindow(thread, opts.agentId, openJobIds, opts.window, roomChars);
   const { turns: continued, lastStepAt } = opts.continuation === null ? { turns: [], lastStepAt: null } : await continuedTurns(opts.db, { agentId: opts.agentId, ...opts.continuation });

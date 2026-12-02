@@ -579,3 +579,8 @@ export function loopHooks() {
 export function withRuntime(config: Config, runtime: Partial<Config["runtime"]>): Config {
   return { ...config, runtime: { ...config.runtime, ...runtime } };
 }
+
+/** systemText is a request's system as one text: a string as is, blocks joined by a blank line. */
+export function systemText(system: DwarChatRequest["system"]): string {
+  return typeof system === "string" ? system : system.map((block) => block.text).join("\n\n");
+}

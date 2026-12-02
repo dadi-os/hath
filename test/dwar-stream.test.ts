@@ -3,9 +3,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { Config } from "../src/config.js";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { agentBody, createDwarClient } from "../src/dwar/client.js";
+import { createDwarClient } from "../src/dwar/client.js";
 import { HathError } from "../src/errors.js";
 import type { DwarChatRequest } from "../src/types/domain.js";
 
@@ -45,7 +44,11 @@ function client() {
   return createDwarClient(config);
 }
 
-const request: DwarChatRequest = { system: "s", messages: [{ role: "user", content: "hi" }], tools: [], tool_choice: "auto" };
+const request: DwarChatRequest = {
+  system: [
+    { type: "text", text: "shared", cache: true },
+    { type: "text", text: "own", cache: true },
+  ], messages: [{ role: "user", content: "hi" }], tools: [], tool_choice: "auto" };
 const message = {
   provider: "anthropic",
   content: [
@@ -97,15 +100,7 @@ test("an agent step streams from /chat/complete/stream with the agent doctrine a
   assert.equal(watch.retries(), 0);
   assert.equal(seen[0]?.path, "/chat/complete/stream");
   assert.equal(seen[0]?.caller, "hath/finance-specialist");
-  const doctrine = readFileSync(new URL("../prompts/agent.md", import.meta.url), "utf8").trim();
-  assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), {
-    ...request,
-    system: [
-      { type: "text", text: "s" },
-      { type: "text", text: doctrine, cache: true },
-    ],
-  });
-  assert.deepEqual(agentBody(request, doctrine), JSON.parse(seen[0]?.body ?? ""));
+  assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), request);
 });
 
 test("a dropped stream, a 5xx and a 5xx error event are retried; what the failed attempt streamed is voided", async () => {

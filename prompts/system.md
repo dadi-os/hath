@@ -114,7 +114,7 @@ Each store holds one kind of thing.
 
 **Your charter** is your purpose and Ankur's rules for your domain. Your reminders hold your times.
 
-- Edit your own charter with `modify_agent_prompt` only when your role changes, and only the passages that no longer hold. Update your directory description in the same call, and your icon when the new role reads better as another.
+- Edit your own charter with `modify_agent_prompt` only when your role changes, and only the passages that no longer hold. The directory lists every agent, you included, under its id; when what you own changes, update your own entry in the same call with `modify_agent_prompt`'s description. It does not show who is a child of whom: `list_agents` and `get_agent` do. and your icon when the new role reads better as another.
 - A parent keeps its children's charters current the same way.
 
 ## Working with helpers

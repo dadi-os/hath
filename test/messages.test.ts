@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
@@ -15,7 +17,7 @@ import { executeTool } from "../src/runtime/tools.js";
 import { AGENT_MESSAGE_MAX_CHARS } from "../src/tools/shared.js";
 import type { WakeOrigin } from "../src/types/domain.js";
 import { TranscriptStore } from "../src/runtime/transcript.js";
-import { DATA_CHARS_PER_TOKEN, PROSE_CHARS_PER_TOKEN } from "../src/runtime/wake.js";
+import { DATA_CHARS_PER_TOKEN, PROSE_CHARS_PER_TOKEN, systemChars } from "../src/runtime/wake.js";
 import {
   endTurn,
   
@@ -244,7 +246,7 @@ test("assembleContext shortens the window to the room its token budget leaves af
   const thread = whole.thread;
   assert.equal(thread.length, 6);
   const fixedTokens =
-    Math.ceil(whole.system.length / PROSE_CHARS_PER_TOKEN) +
+    Math.ceil(systemChars(whole.system) / PROSE_CHARS_PER_TOKEN) +
     Math.ceil(JSON.stringify(whole.tools).length / DATA_CHARS_PER_TOKEN);
 
   const full = await assemble(fixedTokens);
@@ -476,38 +478,30 @@ test("listHumanMessages without since_seq returns the newest rows oldest first",
   assert.deepEqual(forward.map((m) => m.content), ["m2", "m3"]);
 });
 
-test("assembleContext injects agent id and parent routing for children", async () => {
+test("an agent's system is the shared block, byte-identical for every agent, then its own block", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  const parentId = await insertAgent(handle.db, {
-    id: "routing-parent",
-    systemPrompt: "parent",
-  });
-  const childId = await insertAgent(handle.db, {
-    id: "routing-child",
-    systemPrompt: "child",
-    parentAgentId: parentId,
-  });
-  const childCtx = await assembleContext({
-    window: wideWindow,
-    continuation: null,
-    db: handle.db,
-    serviceRoot: config.serviceRoot,
-    agentId: childId,
-    transcript: new TranscriptStore(),
-  });
-  assert.match(childCtx.system, /Your agent id is routing-child/);
-  assert.match(childCtx.system, /Your parent is routing-parent/);
+  const parentId = await insertAgent(handle.db, { id: "routing-parent", systemPrompt: "parent charter" });
+  const childId = await insertAgent(handle.db, { id: "routing-child", systemPrompt: "child charter", parentAgentId: parentId });
+  await insertAgent(handle.db, { id: "routing-worker-1", systemPrompt: "one job", parentAgentId: childId });
+  const contextOf = (agentId: string) =>
+    assembleContext({ window: wideWindow, continuation: null, db: handle.db, serviceRoot: config.serviceRoot, agentId, transcript: new TranscriptStore() });
+  const childCtx = await contextOf(childId);
+  const parentCtx = await contextOf(parentId);
 
-  const parentCtx = await assembleContext({
-    window: wideWindow,
-    continuation: null,
-    db: handle.db,
-    serviceRoot: config.serviceRoot,
-    agentId: parentId,
-    transcript: new TranscriptStore(),
-  });
-  assert.match(parentCtx.system, /Your agent id is routing-parent/);
-  assert.match(parentCtx.system, /You are a root agent/);
+  assert.ok(Array.isArray(childCtx.system) && Array.isArray(parentCtx.system));
+  const [childShared, childOwn] = childCtx.system;
+  const [parentShared, parentOwn] = parentCtx.system;
+  assert.equal(childShared?.text, parentShared?.text, "the shared block is the same bytes for every agent");
+  assert.equal(childShared?.cache, true);
+  assert.equal(childOwn?.cache, true);
+  assert.equal(childCtx.system.length, 2);
+
+  const prompt = (name: string) => readFileSync(join(config.serviceRoot, "prompts", name), "utf8").trim();
+  assert.ok(childShared!.text.startsWith(`${prompt("system.md")}\n\n${prompt("agent.md")}\n\nAgent directory: `));
+  assert.match(childShared!.text, /- routing-child\n {2}\(no description yet\) child charter\n- routing-parent\n {2}\(no description yet\) parent charter\n- routing-worker-1\n/);
+  assert.doesNotMatch(childShared!.text, /your child|your parent/);
+  assert.equal(childOwn?.text, "You are `routing-child`.\n\nchild charter");
+  assert.equal(parentOwn?.text, "You are `routing-parent`.\n\nparent charter");
 });
 
 test("child may still message and send to the user", async () => {

@@ -8,9 +8,6 @@ import { routerSendMessageTool } from "./router.js";
 import { sendTool } from "./send.js";
 import { listAgentsTool, yieldTool } from "./tools.js";
 
-/** A worker's id names its pool and task (`browser-worker-ibio-150-quiz-2`), per the system doctrine. */
-export const WORKER_ID = /(^|-)worker-/;
-
 /** The registry tools the router holds. */
 const ROUTER_REGISTRY_TOOLS = [READ_FILE, GET_AGENT, "get_logs", "get_messages", SPAWN_AGENT] as const;
 
@@ -38,15 +35,15 @@ export function routerRegistryTool(name: string): ToolDefinition | undefined {
 /**
  * agentTools is every tool an agent holds, and the only place that says which: the registry
  * tools and send_message, list_agents, the memory tools, the agent-management tools and
- * yield. A worker gets no `ingest_memory`: it reports what it found to the agent that owns the domain.
+ * yield. Every agent holds the same tools, whatever its id.
  */
-export function agentTools(agentId: string): DwarTool[] {
+export function agentTools(): DwarTool[] {
   return [
     ...allTools().map(asDwarTool),
     sendTool,
     listAgentsTool,
     recallMemoryTool,
-    ...(WORKER_ID.test(agentId) ? [] : [ingestMemoryTool]),
+    ingestMemoryTool,
     manageAgentTool,
     modifyAgentPromptTool,
     yieldTool,

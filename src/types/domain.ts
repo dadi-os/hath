@@ -280,8 +280,12 @@ export type DwarTool = {
   input_schema: Record<string, unknown>;
 };
 
+/** One block of a system sent as a list: `cache` ends a prefix resent unchanged (Dwar keeps a one-hour entry there; at most two per request). */
+export type DwarSystemBlock = { type: "text"; text: string; cache?: boolean };
+
 export type DwarChatRequest = {
-  system: string;
+  /** A string, or blocks when the caller marks cache breakpoints (agent steps). */
+  system: string | DwarSystemBlock[];
   messages: DwarMessage[];
   tools: DwarTool[];
   /** auto lets the model think and write around tool calls; any forces a call every turn. */

@@ -10,7 +10,7 @@ test("every tool the agent doctrine names exists in an agent's tool set", () => 
   const statuses = new Set(["needs_input"]);
   const names = [...new Set([...doctrine.matchAll(/\b([a-z]+(?:_[a-z]+)+)\b/g)].map((match) => match[1]!))].filter((name) => !statuses.has(name));
   assert.ok(names.length >= 3, `the scan found the doctrine's tools: ${names.join(", ")}`);
-  const held = new Set(agentTools("anyone").map((tool) => tool.name));
+  const held = new Set(agentTools().map((tool) => tool.name));
   assert.deepEqual(names.filter((name) => !held.has(name)), []);
 });
 
