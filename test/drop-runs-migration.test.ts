@@ -15,7 +15,7 @@ after(async () => {
  * 0039 runs here against the tables and columns it touches, as they stood at 0038, in a schema of
  * their own and one transaction as the migrator runs it, and the result is read inside it.
  */
-test("0039 turns failed runs into pass_failed rows, sets handled_seq short of a run the restart left open, backs up what it drops and drops runs", async () => {
+test("0039 turns failed runs into failure rows, sets handled_seq short of a run the restart left open, backs up what it drops and drops runs", async () => {
   const schema = `drop_runs_${randomUUID().replaceAll("-", "")}`;
   await handle.sql.unsafe(`CREATE SCHEMA ${schema}`);
   try {
@@ -54,7 +54,7 @@ test("0039 turns failed runs into pass_failed rows, sets handled_seq short of a 
         [handled!.seq, failedSeq!.seq, 0],
         "messages of the open run, and any after it began, stay unhandled for boot recovery",
       );
-      const failures = await tx`SELECT id, agent_id, payload, created_at FROM agent_logs WHERE event = 'pass_failed'`;
+      const failures = await tx`SELECT id, agent_id, payload, created_at FROM agent_logs WHERE event = 'failure'`;
       assert.deepEqual(
         failures.map((row) => [row.id, row.agent_id, row.payload, new Date(row.created_at as string).toISOString()]),
         [[failedRun, "failed", { error: "run failed: dwar exploded" }, at(25)]],
@@ -67,7 +67,7 @@ test("0039 turns failed runs into pass_failed rows, sets handled_seq short of a 
       const [tables] = await tx`SELECT to_regclass('runs') AS runs, to_regclass('messages_run_id_idx') AS m, to_regclass('agent_logs_run_id_idx') AS l`;
       assert.deepEqual([tables?.runs, tables?.m, tables?.l], [null, null, null]);
       const columns = await tx`SELECT table_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_name = 'run_id' AND table_name NOT LIKE '%backup%'`;
-      assert.deepEqual(columns, []);
+      assert.deepEqual([...columns], []);
       await assert.rejects(tx.savepoint((sp) => sp`INSERT INTO agent_logs (id, agent_id, event, payload) VALUES (${randomUUID()}, 'cut', 'other', '{}')`), "the event check still holds");
     });
   } finally {

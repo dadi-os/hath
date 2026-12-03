@@ -43,10 +43,10 @@ export type RuntimeEvent =
     }
   /** An agent's work changed (see work-feed.ts): clients refetch the thread's newest page. */
   | { type: "work_changed"; agent_id: string; at: string }
-  /** A router request began; `request_id` ties it to its `router_finished` or `router_failed`. */
-  | { type: "router_started"; request_id: string; at: string }
-  | { type: "router_finished"; request_id: string; at: string }
-  | { type: "router_failed"; request_id: string; message: string; at: string }
+  /** The router began routing what Ankur said; it routes one utterance at a time, so the next router event ends this one. */
+  | { type: "router_started"; at: string }
+  | { type: "router_finished"; at: string }
+  | { type: "router_failed"; message: string; at: string }
   /** A scheduled message was created, edited, cancelled, delivered or advanced; the event names no schedule, so clients refetch the lists they show. */
   | { type: "schedules_changed"; at: string }
   /** The browsers or terminals an agent is remembered to use changed, so `sessions` on GET /agents is out of date. */

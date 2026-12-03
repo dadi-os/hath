@@ -109,8 +109,7 @@ test("POST /router spawns a root, sends as Ankur, and returns what it sent", asy
   const started = seen.find((event) => event.type === "router_started");
   const finished = seen.find((event) => event.type === "router_finished");
   assert.ok(started && finished);
-  assert.equal(finished.request_id, started.request_id);
-  assert.deepEqual((await app.inject({ method: "GET", url: "/router" })).json(), { running: [] });
+  assert.deepEqual((await app.inject({ method: "GET", url: "/router" })).json(), { routing: false });
   assert.equal(dwar.completeCalls.length, 3);
 
   await runtime.waitUntilIdle();
@@ -265,7 +264,7 @@ test("POST /router refuses the removed attachments field with 422 invalid_reques
   await app.close();
 });
 
-test("POST /router is ephemeral: each run sees only its own utterance", async () => {
+test("POST /router is ephemeral: each request sees only its own utterance", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "finance-specialist", systemPrompt: "Owns money." });
   const dwar = scripted([
@@ -338,7 +337,7 @@ async function waitFor(condition: () => boolean, ms = 2_000): Promise<void> {
   }
 }
 
-test("POST /router refuses a second run with 409 router_busy while one is in flight, and accepts one after it finishes", async () => {
+test("POST /router refuses a second utterance with 409 router_busy while one is in flight, and accepts one after it finishes", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const gates: Array<() => void> = [];
   const dwar = mockDwar({
@@ -361,16 +360,13 @@ test("POST /router refuses a second run with 409 router_busy while one is in fli
 
     const refused = await app.inject({ method: "POST", url: "/router", payload: { content: "two" } });
     assert.equal(refused.statusCode, 409, refused.body);
-    assert.deepEqual(refused.json(), {
-      error: { type: "router_busy", message: "Dadi is busy with another request", request_id: started[0]?.request_id, at: started[0]?.at },
-    });
-    const listed = (await app.inject({ method: "GET", url: "/router" })).json() as { running: Array<{ request_id: string; at: string }> };
-    assert.deepEqual(listed.running, [{ request_id: started[0]?.request_id, at: started[0]?.at }]);
+    assert.deepEqual(refused.json(), { error: { type: "router_busy", message: "Dadi is busy with another request" } });
+    assert.deepEqual((await app.inject({ method: "GET", url: "/router" })).json(), { routing: true });
     assert.equal(gates.length, 1);
 
     gates[0]?.();
     assert.equal((await first).statusCode, 201);
-    assert.deepEqual((await app.inject({ method: "GET", url: "/router" })).json(), { running: [] });
+    assert.deepEqual((await app.inject({ method: "GET", url: "/router" })).json(), { routing: false });
 
     const next = app.inject({ method: "POST", url: "/router", payload: { content: "three" } });
     await waitFor(() => gates.length === 2);
@@ -386,7 +382,7 @@ test("POST /router refuses a second run with 409 router_busy while one is in fli
   }
 });
 
-test("a failed router run releases the router so the next request is accepted", async () => {
+test("a failed route releases the router so the next request is accepted", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   let failing = true;
   const dwar = mockDwar({
@@ -409,7 +405,7 @@ test("a failed router run releases the router so the next request is accepted", 
   await app.close();
 });
 
-test("a failed router run emits router_failed with its run id and leaves GET /router", async () => {
+test("a failed route emits router_failed with its message and GET /router stops routing", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const dwar = mockDwar({
     complete: () => {
@@ -427,9 +423,8 @@ test("a failed router run emits router_failed with its run id and leaves GET /ro
   const started = seen.find((event) => event.type === "router_started");
   const failed = seen.find((event) => event.type === "router_failed");
   assert.ok(started && failed);
-  assert.equal(failed.request_id, started.request_id);
   assert.match(failed.message, /dwar unreachable/);
-  assert.deepEqual((await app.inject({ method: "GET", url: "/router" })).json(), { running: [] });
+  assert.deepEqual((await app.inject({ method: "GET", url: "/router" })).json(), { routing: false });
 
   await runtime.waitUntilIdle();
   await app.close();

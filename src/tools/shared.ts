@@ -19,7 +19,7 @@ import type { FileStore } from "../runtime/files.js";
 import type { ToolDebounce } from "../runtime/tool-debounce.js";
 
 export type ToolExecResult = {
-  /** The result as text: what the log, the run views and events store. Never holds image bytes. */
+  /** The result as text: what the log, the thread and events store. Never holds image bytes. */
   content: string;
   /**
    * What the model reads when it differs from `content`: text and images (a tool the model

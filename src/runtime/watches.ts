@@ -2,7 +2,7 @@
  * What an agent is waiting on: its pending items, recorded when its work ends with any
  * (see loop.ts). A watch is a row, so a restart keeps it: the scheduler's tick wakes the agent
  * with facts when one falls due, and the awaited result or message wakes it on its own
- * (deliver.ts takes the watch then). A watch is dropped when the agent next runs, since an
+ * (deliver.ts takes the watch then). A watch is dropped when the agent next works, since an
  * agent that woke for any reason is not waiting.
  */
 
@@ -148,7 +148,7 @@ async function factsAbout(deps: WatchDeps, watch: WatchRow, target: string, now:
     return `${target}: ${active}; you have not messaged it.`;
   }
   const ran = lastLog !== undefined && lastLog.at > lastMessage.at;
-  return `${target}: ${active}; ${ran ? "it has run since" : "it has not run since"} you messaged it ${minutesBetween(lastMessage.at, now)} minutes ago.`;
+  return `${target}: ${active}; ${ran ? "it has worked since" : "it has not worked since"} you messaged it ${minutesBetween(lastMessage.at, now)} minutes ago.`;
 }
 
 /** Whole minutes from `from` to `to`. */

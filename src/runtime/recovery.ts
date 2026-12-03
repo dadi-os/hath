@@ -5,7 +5,7 @@
  *
  * An agent that logged nothing since the first of those messages (no model call had returned) is
  * simply queued again, so it reads what reached it. Anything further along is never replayed: a
- * click or submit may already have happened, so its cut work gets a `pass_failed` row and the
+ * click or submit may already have happened, so its cut work gets a `failure` row and the
  * agent a notice from hath naming its last step, which wakes it to check its log and carry on.
  * That notice goes only when the last step falls inside `[runtime].recovery_window_minutes` of
  * boot: work that died long before the restart is stale, and reporting it would restart work
@@ -22,7 +22,7 @@ import type { DeliverDeps } from "./deliver.js";
 import type { RuntimeLog } from "./engine.js";
 import { rewake } from "./rewake.js";
 
-/** Why work the restart cut short ended, as its `pass_failed` row records it. */
+/** Why work the restart cut short ended, as its `failure` row records it. */
 const RESTART_ERROR = "interrupted by a hath restart";
 
 /**
@@ -101,7 +101,7 @@ export async function recoverInterruptedWork(deps: DeliverDeps & { log: RuntimeL
     await deps.db.insert(agentLogs).values({
       id: randomUUID(),
       agentId: agent.agent_id,
-      event: "pass_failed",
+      event: "failure",
       payload: { error: RESTART_ERROR },
       createdAt: agent.last_logged_at,
     });

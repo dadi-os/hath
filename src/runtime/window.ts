@@ -73,7 +73,7 @@ export const TRIMMED_TURN =
   "[trimmed] A note from hath, not a message: older entries of your transcript are out of view. get_messages, get_logs, my_activity and recall_memory reach them.";
 
 /** Introduces the actions of the current work's steps that left the view, listed after TRIMMED_TURN. */
-const TRIMMED_ACTIONS = "Actions this run's earlier steps took, which left your view. They ran; never redo one:";
+const TRIMMED_ACTIONS = "Actions your recent steps took, which left your view. They ran; never redo one:";
 
 /**
  * Characters per token of prose (messages, thinking, system) when estimating what no call has
@@ -124,8 +124,6 @@ type MessageUnit = { kind: "message"; text: string; weight: Weight };
 
 type StepUnit = {
   kind: "step";
-  /** The work that took the step; null for one loaded from the log. */
-  work: string | null;
   /** The model turn as the provider returned it. */
   turn: DwarMessage;
   /** Its tool results, in call order; empty for a turn that called no tool. */
@@ -160,8 +158,6 @@ export class ContextWindow {
   private trimmed = false;
   /** The newest message seq folded in. */
   private seenThrough = 0;
-  /** The agent's work in progress, or null while it is idle. */
-  private work: string | null = null;
   /** The current work's steps that a trim took out of view, for the trimmed note. */
   private trimmedActions: DwarMessage[] = [];
   private note: { text: string; weight: Weight } | null = null;
@@ -173,7 +169,7 @@ export class ContextWindow {
   private pushes = 0;
   private yieldedAt: number | undefined;
   /** Turns in a row that ran out of output room while thinking. */
-  private cappedRun = 0;
+  private cappedStreak = 0;
 
   constructor(private readonly limits: WindowLimits) {}
 
@@ -195,12 +191,6 @@ export class ContextWindow {
     return this.seenThrough;
   }
 
-  /** beginWork starts work `workId`: steps from here replay their thinking until it ends. */
-  beginWork(workId: string): void {
-    this.work = workId;
-    this.cappedRun = 0;
-  }
-
   /** pushMessages appends inbound messages through `throughSeq`, each as the agent reads it. */
   pushMessages(texts: string[], throughSeq: number): void {
     for (const text of texts) {
@@ -217,7 +207,6 @@ export class ContextWindow {
   pushStep(turn: DwarMessage, after: { results: DwarToolResultBlock[] } | { note: string }, outputTokens: number): void {
     const unit: StepUnit = {
       kind: "step",
-      work: this.work,
       turn,
       results: "results" in after ? after.results : [],
       note: "note" in after ? after.note : null,
@@ -245,8 +234,8 @@ export class ContextWindow {
 
   /** noteTurn counts a turn toward the streak of capped turns, or resets it; returns the streak's length. */
   noteTurn(capped: boolean): number {
-    this.cappedRun = capped ? this.cappedRun + 1 : 0;
-    return this.cappedRun;
+    this.cappedStreak = capped ? this.cappedStreak + 1 : 0;
+    return this.cappedStreak;
   }
 
   /**
@@ -267,7 +256,7 @@ export class ContextWindow {
         this.reweigh(unit);
       }
     }
-    this.work = null;
+    this.cappedStreak = 0;
     this.trimmedActions = [];
     this.yieldedAt = this.pushes;
   }
@@ -348,8 +337,8 @@ export class ContextWindow {
     if (note !== null) {
       out.push({ role: "user", content: note.text });
     }
-    const firstRunStep = this.units.findIndex((unit) => unit.kind === "step" && !unit.settled);
-    const stableEnd = firstRunStep === -1 ? this.units.length - 1 : firstRunStep - 1;
+    const firstUnsettled = this.units.findIndex((unit) => unit.kind === "step" && !unit.settled);
+    const stableEnd = firstUnsettled === -1 ? this.units.length - 1 : firstUnsettled - 1;
     let marked = out.length - 1;
     this.units.forEach((unit, index) => {
       out.push(...this.render(unit));
@@ -431,7 +420,6 @@ export class ContextWindow {
   private settledStep(turn: DwarMessage, results: DwarToolResultBlock[]): StepUnit {
     const unit: StepUnit = {
       kind: "step",
-      work: null,
       turn,
       results,
       note: null,

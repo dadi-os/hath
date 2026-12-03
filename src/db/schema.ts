@@ -72,7 +72,7 @@ export const agentLogs = pgTable(
       .where(sql`${table.event} = 'tool_result'`),
     check(
       "agent_logs_event_check",
-      sql`${table.event} IN ('response', 'tool_result', 'pass_failed')`,
+      sql`${table.event} IN ('response', 'tool_result', 'failure')`,
     ),
   ],
 );

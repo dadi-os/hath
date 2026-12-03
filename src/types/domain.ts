@@ -2,10 +2,10 @@ import type { AgentIcon } from "../agent-icon.js";
 /**
  * response: one model call's full output, blocks in provider order (thinking,
  * text, tool_use), logged before its tools run. tool_result: one tool's outcome,
- * with the tool name and audit fields. pass_failed: the agent's work stopped on an error (a failed
+ * with the tool name and audit fields. failure: the agent's work stopped on an error (a failed
  * model call, or a restart that cut it), with `error`. Messages live in `messages`, not the log.
  */
-export type LogEvent = "response" | "tool_result" | "pass_failed";
+export type LogEvent = "response" | "tool_result" | "failure";
 
 /** One browser or terminal task in Nas that an agent owns or last steered. */
 export type AgentSession = {
@@ -85,14 +85,6 @@ export type RoutedMessage = {
   content: string;
   seq: number;
   created_at: string;
-};
-
-/** One router request in flight, from the moment `POST /router` accepts it until it finishes or fails; `GET /router` lists these. */
-export type RouterRequest = {
-  /** The id its `router_started`, `router_finished` and `router_failed` events carry. */
-  request_id: string;
-  /** ISO time the request was accepted. */
-  at: string;
 };
 
 
@@ -232,7 +224,7 @@ export type DwarMessage = {
   /** Which provider produced an assistant turn; Dwar replays its own
    * provider's turns verbatim and translates the other's. */
   provider?: DwarProvider;
-  /** Ends the prefix the agent's next run resends unchanged (see runtime/window.ts);
+  /** Ends the prefix the agent's next call resends unchanged (see runtime/window.ts);
    * Dwar keeps a one-hour provider cache entry there. At most one per request. */
   cache_breakpoint?: boolean;
 };

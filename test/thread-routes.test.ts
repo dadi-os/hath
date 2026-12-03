@@ -49,7 +49,7 @@ async function message(args: { from: string | null; to: string | null; content: 
 /** A pass that stopped on an error at `end`: the thread's failure entry. */
 async function failure(agentId: string, end: number) {
   const id = randomUUID();
-  await handle.db.insert(agentLogs).values({ id, agentId, event: "pass_failed", createdAt: at(end), payload: { error: "dwar exploded" } });
+  await handle.db.insert(agentLogs).values({ id, agentId, event: "failure", createdAt: at(end), payload: { error: "dwar exploded" } });
   return id;
 }
 

@@ -202,7 +202,7 @@ test("send emits message with agent_id set to the recipient", async () => {
   await runtime.waitUntilIdle();
 });
 
-test("deliverAgentMessage of a reminder firing opens a run and stamps the message with it", async () => {
+test("deliverAgentMessage of a reminder firing queues the agent with the message's seq", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const fromId = await insertAgent(handle.db, {
     name: "from",
@@ -251,7 +251,7 @@ test("deliverAgentMessage of a reminder firing opens a run and stamps the messag
   assert.equal(logs.length, 0);
 });
 
-test("GET /agents includes running and it flips true while the agent has a run in progress", async () => {
+test("GET /agents includes running and it flips true while the agent is working", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const workerId = await insertAgent(handle.db, {
     name: "thread",
@@ -514,7 +514,7 @@ test("GET /logs returns across agents; event filters; limit above cap is 422", a
   await app.close();
 });
 
-test("work_changed goes out when an agent's work ends, and a failed run's block reads failed", async () => {
+test("work_changed goes out when an agent's work ends, and a block whose newest entry is a failure reads failed", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const workerId = await insertAgent(handle.db, { id: "work-signal", systemPrompt: "do the job" });
   const runtime = createRuntime({

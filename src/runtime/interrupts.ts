@@ -41,14 +41,12 @@ export class Interrupts {
     return true;
   }
 
-  /** stop ends the agent's running loop at its next step and cancels its model call; true when a loop was running. */
-  stop(agentId: string): boolean {
-    if (!this.running.has(agentId)) {
-      return false;
+  /** stop ends the agent's running loop at its next step and cancels its model call. */
+  stop(agentId: string): void {
+    if (this.running.has(agentId)) {
+      this.stops.add(agentId);
+      this.preempt(agentId);
     }
-    this.stops.add(agentId);
-    this.preempt(agentId);
-    return true;
   }
 
   /** hold counts the stops of the agent so far; a pass queued under an earlier count was queued before a stop and must not start (see heldSince). */

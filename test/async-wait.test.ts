@@ -110,7 +110,7 @@ test("a large ingest result is saved to a file and the call shows its start and 
   assert.ok(nas.files.get(`${config.files.dir}/results/ing-4.txt`)!.length > 4_000);
 });
 
-test("a run's end watches the agent's unanswered asks and working helper tasks, and records nothing when none are pending", async () => {
+test("going idle watches the agent's unanswered asks and working helper tasks, and records nothing when none are pending", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "waiter", systemPrompt: "waits" });
   await insertAgent(handle.db, { id: "other", systemPrompt: "other" });
@@ -220,7 +220,7 @@ test("a message from the agent waited on wakes the agent and drops the watch", a
   assert.equal((await handle.db.select().from(watches)).length, 0);
 });
 
-test("the running info of GET /agents shows whether the agent runs and what it waits on", async () => {
+test("the running info of GET /agents shows whether the agent is working and what it waits on", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "waiter", systemPrompt: "waits" });
   const { runtime } = harness();

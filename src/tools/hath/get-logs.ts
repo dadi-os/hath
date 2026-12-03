@@ -49,12 +49,12 @@ function clipStrings(value: unknown): unknown {
 
 /**
  * Query durable audit logs of any agent, never the null identity: the router is ephemeral, so
- * earlier runs and Ankur's messages stay out of reach.
+ * its earlier requests and Ankur's messages stay out of reach.
  */
 export const getLogs = defineTool({
   name: "get_logs",
   description:
-    "Read any agent's audit log, newest first (yours by default): response rows are whole model turns (thinking, text, tool calls), tool_result rows each tool's name and outcome. It is how you find what was said or done after it left your transcript (a plan, a list, an approval, a result). search keeps rows containing that text; before (an ISO time, such as a result's next_before) pages back. Long text is clipped and next_before is set when older rows remain. Your current run is left out of your own log: what you did in it is in your transcript. As the router, name the agent.",
+    "Read any agent's audit log, newest first (yours by default): response rows are whole model turns (thinking, text, tool calls), tool_result rows each tool's name and outcome. It is how you find what was said or done after it left your transcript (a plan, a list, an approval, a result). search keeps rows containing that text; before (an ISO time, such as a result's next_before) pages back. Long text is clipped and next_before is set when older rows remain. Your own rows since you were last idle are left out: they are in your transcript. As the router, name the agent.",
   input,
   inputSchema: {
     type: "object",

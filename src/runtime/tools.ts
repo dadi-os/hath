@@ -59,11 +59,11 @@ export const listAgentsInputSchema: Record<string, unknown> = {
   additionalProperties: false,
 };
 
-/** End the run. */
+/** Stop until something new arrives. */
 export const yieldTool: DwarTool = {
   name: YIELD,
   description:
-    "End this run. Call when you have nothing more to do right now. Sending a message or running other tools does not end the run by itself; yield does.",
+    "Stop for now. Call when you have nothing more to do right now. Sending a message or running other tools does not stop you by itself; yield does.",
   input_schema: yieldInputSchema,
 };
 

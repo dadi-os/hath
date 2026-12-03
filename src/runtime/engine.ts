@@ -6,10 +6,9 @@
  * pass that finds nothing new since the agent last yielded ends without a model call, because a
  * request whose history ends on an assistant turn is rejected by chat providers. When work ends,
  * `agents.handled_seq` moves to the newest message it was queued for; a pass that fails writes a
- * `pass_failed` log row.
+ * `failure` log row.
  */
 
-import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
@@ -87,14 +86,12 @@ export type Runtime = {
   toolContext: (callerId: string | null, callerKind?: ToolCallerKind) => ToolContext;
 };
 
-/** An agent's work in progress. */
-type ActiveWork = {
-  /** Names it in the agent's window, so the window knows which steps are this work's. */
-  id: string;
+/** What the engine holds for an agent while it is busy: the lock's queue and the handled cursor's next value. */
+type Busy = {
   startedAt: Date;
   /** Passes queued or running in it; the work ends when the last finishes. */
   passes: number;
-  /** The newest message a pass was queued for, which the agent has handled when the work ends. */
+  /** The newest message a pass was queued for: `handled_seq` once the agent goes idle. */
   seq: number | null;
 };
 
@@ -132,7 +129,7 @@ export function createRuntime(opts: {
     filesDir: opts.config.files.dir,
   };
   const windows = new ContextWindows(limits);
-  const active = new Map<string, ActiveWork>();
+  const active = new Map<string, Busy>();
   const work = new WorkFeed(events);
   const presence = new PresenceTracker();
   const presenceFeed = new PresenceFeed(events, loadPresence, opts.log);
@@ -177,11 +174,10 @@ export function createRuntime(opts: {
     track(runAgent(agentId, current, interrupts.generation(agentId)));
   }
 
-  /** startWork opens the agent's work: the window replays its steps' thinking from here, presence shows it working, and `work_changed` goes out. */
-  function startWork(agentId: string): ActiveWork {
-    const current: ActiveWork = { id: randomUUID(), startedAt: new Date(), passes: 0, seq: null };
+  /** startWork marks the agent busy: presence shows it working, and `work_changed` goes out. */
+  function startWork(agentId: string): Busy {
+    const current: Busy = { startedAt: new Date(), passes: 0, seq: null };
     active.set(agentId, current);
-    windows.get(agentId).beginWork(current.id);
     presence.workStarted(agentId, current.startedAt);
     work.touch(agentId);
     presenceFeed.touch(agentId);
@@ -189,11 +185,11 @@ export function createRuntime(opts: {
   }
 
   /**
-   * endWork closes the agent's work once its last pass finished: its steps settle in the window
-   * (see ContextWindow.settle), the messages it was queued for are handled, and `work_changed` goes
-   * out at once.
+   * endWork marks the agent idle once its last pass finished: its steps settle in the window
+   * (see ContextWindow.settle), `handled_seq` moves to the newest message a pass was queued for,
+   * and `work_changed` goes out at once.
    */
-  async function endWork(agentId: string, current: ActiveWork): Promise<void> {
+  async function endWork(agentId: string, current: Busy): Promise<void> {
     windows.get(agentId).settle();
     active.delete(agentId);
     presence.workEnded(agentId);
@@ -317,10 +313,10 @@ export function createRuntime(opts: {
   /**
    * Acquire the agent's lock and run one pass of its loop. A pass queued before a stop of the
    * agent is dropped when it gets the lock, so a stop holds until something new is addressed to
-   * it. A pass that failed is logged as `pass_failed`, reported and not retried. Passes wait for
+   * it. A pass that failed is logged as a `failure` row, reported and not retried. Passes wait for
    * the lock without a deadline, so none is dropped. The pass that finishes last ends the work.
    */
-  async function runAgent(agentId: string, current: ActiveWork, queuedAt: number): Promise<void> {
+  async function runAgent(agentId: string, current: Busy, queuedAt: number): Promise<void> {
     let release: (() => void) | undefined;
     try {
       release = await locks.acquire(agentId, null);
@@ -341,7 +337,7 @@ export function createRuntime(opts: {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       opts.log.error({ err, agentId, code: "pass_failed" }, "pass failed");
-      await writeAgentLog(opts.db, { agentId, event: "pass_failed", payload: { error: message } }).catch((logErr: unknown) => {
+      await writeAgentLog(opts.db, { agentId, event: "failure", payload: { error: message } }).catch((logErr: unknown) => {
         opts.log.error({ err: logErr, agentId, code: "pass_failed_log_failed" }, "recording the failed pass failed");
       });
       work.touch(agentId);

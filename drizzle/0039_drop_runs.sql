@@ -1,5 +1,5 @@
 -- Runs go (README, The agent loop): no table, no run_id columns. What runs carried is replaced:
--- a failed or cut stretch of work is an agent_logs row of event `pass_failed` (the thread's failure
+-- a failed or cut stretch of work is an agent_logs row of event `failure` (the thread's failure
 -- entry), and `agents.handled_seq` is the newest message to the agent that a finished stretch of
 -- work covered, which boot recovery, ask replies and ingest_memory's source text read. Everything
 -- this drops is first copied into a *_backup_20261203 table, keyed by row id.
@@ -12,11 +12,11 @@ CREATE TABLE "agent_logs_runs_backup_20261203" AS SELECT "id", "run_id" FROM "ag
 --> statement-breakpoint
 ALTER TABLE "agent_logs" DROP CONSTRAINT "agent_logs_event_check";
 --> statement-breakpoint
-ALTER TABLE "agent_logs" ADD CONSTRAINT "agent_logs_event_check" CHECK ("agent_logs"."event" IN ('response', 'tool_result', 'pass_failed'));
+ALTER TABLE "agent_logs" ADD CONSTRAINT "agent_logs_event_check" CHECK ("agent_logs"."event" IN ('response', 'tool_result', 'failure'));
 --> statement-breakpoint
--- Each run that ended on an error becomes one pass_failed row at its end, with the run's id.
+-- Each run that ended on an error becomes one failure row at its end, with the run's id.
 INSERT INTO "agent_logs" ("id", "agent_id", "event", "payload", "created_at")
-SELECT r."id", r."agent_id", 'pass_failed', jsonb_build_object('error', r."error"), r."ended_at"
+SELECT r."id", r."agent_id", 'failure', jsonb_build_object('error', r."error"), r."ended_at"
 FROM "runs" r
 WHERE r."error" IS NOT NULL AND r."ended_at" IS NOT NULL;
 --> statement-breakpoint

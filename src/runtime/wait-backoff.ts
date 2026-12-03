@@ -1,5 +1,5 @@
 /**
- * The delay schedule of an implicit wait (see watches.ts). A run that ends with asks or helper
+ * The delay schedule of an implicit wait (see watches.ts). Going idle with asks or helper
  * tasks pending arms a wait; when it times out with nothing new, the agent's check-in finds
  * nothing and its next wait would otherwise arm again forever. The schedule backs each re-arm off
  * and, once every entry has been used, stops arming: the next thing to wake the agent is then

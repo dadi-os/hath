@@ -59,7 +59,7 @@ test("stopping an agent halts every working helper it steered, drops its watch, 
   try {
     const res = await app.inject({ method: "POST", url: `/agents/${agentId}/stop` });
     assert.equal(res.statusCode, 200, res.body);
-    assert.deepEqual(res.json(), { agent_id: agentId, was_working: false, stopped_tasks: ["task/terminal/1"], halt_failed: [] });
+    assert.deepEqual(res.json(), { stopped_tasks: ["task/terminal/1"], halt_failed: [] });
   } finally {
     await app.close();
   }
@@ -86,8 +86,7 @@ test("a stop drops the passes already queued for the agent, and something new st
   await until(() => dwar.agentCalls.length === 1);
   const queued = await deliverAgentMessage(quiet(runtime), { fromAgentId: agentId, toAgentId: agentId, content: "queued", notice: "tool" });
   runtime.enqueue(agentId, queued.seq);
-  const stopped = await runtime.stop(agentId, "ankur");
-  assert.equal(stopped.was_working, true);
+  await runtime.stop(agentId, "ankur");
   await runtime.waitUntilIdle();
   assert.equal(dwar.agentCalls.length, 1, "nothing queued before the stop runs");
   const [agent] = await handle.db.select({ handledSeq: agents.handledSeq }).from(agents).where(eq(agents.id, agentId));
@@ -145,7 +144,7 @@ test("a message from Ankur cancels the model call in flight and is read first; o
   assert.equal(aborted.length, 1);
 });
 
-test("a new run continues the one transcript: earlier steps replay settled, thinking left out, and the new message comes last", async () => {
+test("new work continues the one transcript: earlier steps replay settled, thinking left out, and the new message comes last", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "continuing-agent", systemPrompt: "agent" });
   const { runtime, dwar } = harness();

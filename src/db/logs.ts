@@ -1,4 +1,4 @@
-/** Append durable agent log rows (response, tool_result, pass_failed). */
+/** Append durable agent log rows (response, tool_result, failure). */
 
 import { randomUUID } from "node:crypto";
 import type { Db } from "./client.js";

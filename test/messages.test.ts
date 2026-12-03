@@ -107,7 +107,7 @@ test("an utterance is stored apart from every conversation and never hydrates a 
   assert.equal(await hydrateTranscript(handle.db, transcript), 0);
 });
 
-test("messages arriving mid-run join the window after it, one turn each, and never rewrite earlier turns", async () => {
+test("messages arriving while the agent works join the window after it, one turn each, and never rewrite earlier turns", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, {
     name: "arrival-worker",

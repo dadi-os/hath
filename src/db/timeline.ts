@@ -77,7 +77,7 @@ async function readUnits(db: Db, agentId: string, before: UnitKey | undefined, c
     `),
     db.execute<{ id: string; at: number }>(sql`
       select id, ${micros(sql`created_at`)} as at from agent_logs
-      where agent_id = ${agentId} and event = 'pass_failed'
+      where agent_id = ${agentId} and event = 'failure'
         ${before === undefined ? sql`` : sql`and ${keyedBefore(sql`created_at`, sql`id`, 2, before)}`}
       order by created_at desc, id desc
       limit ${count}
@@ -152,7 +152,7 @@ async function readSpan(db: Db, agentId: string, start: Mark | null, end: Mark |
     `),
     db.execute<{ id: string; at: number }>(sql`
       select id, ${micros(sql`created_at`)} as at from agent_logs
-      where agent_id = ${agentId} and event = 'pass_failed' and ${range(sql`created_at`, to)}
+      where agent_id = ${agentId} and event = 'failure' and ${range(sql`created_at`, to)}
     `),
     from === null
       ? Promise.resolve([])
