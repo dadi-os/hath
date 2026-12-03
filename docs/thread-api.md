@@ -102,7 +102,7 @@ Every item has a key: a message its `seq`, a work block its `id`, an entry its b
 
 ## Built from the log
 
-The thread is built from `messages` and `agent_logs` alone (failures are `pass_failed` log rows); Hath keeps no other record of an agent's work. The router's `request_id` (`GET /router`, `router_*` events, `router_busy`) names a router request, not an agent's work.
+The thread is built from `messages` and `agent_logs` alone (failures are `failure` log rows); Hath keeps no other record of an agent's work, and nothing in the API names a stretch of it.
 
 ## Performance
 

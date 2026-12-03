@@ -17,15 +17,20 @@ Every change Thaali and Khisso must take for the history-model thread (phase 1) 
 
 Paging, merging pages by key and the field rules are in [thread-api.md](thread-api.md).
 
-## Phase 2: runs are gone
+## Phase 2: runs are gone, with nothing in their place
 
-| surface | before | now |
-| --- | --- | --- |
-| `POST /agents/:id/stop` response | `ended_run: boolean` | `was_working: boolean` (same meaning: the agent had work in progress and it was ended) |
-| `GET /router` | `{ running: [{ run_id, at }] }` | `{ running: [{ request_id, at }] }` |
-| SSE `router_started`, `router_finished`, `router_failed` | carry `run_id` | carry `request_id` |
-| `409 router_busy` body | `{ error: { type, message, run_id, at } }` | `{ error: { type, message, request_id, at } }` |
-| queue timeout error code | `503 run_busy` | `503 busy` |
-| `GET /agents/:id/logs`, `GET /logs` | rows of event `response`, `tool_result` | may also hold `pass_failed` rows (`payload.error`) |
+Nothing run-shaped is renamed: each field below is removed, because no client reads it, or replaced by the plain fact a client does read.
+
+| surface | before | now | why |
+| --- | --- | --- | --- |
+| `POST /agents/:id/stop` response | `{ agent_id, ended_run, stopped_tasks, halt_failed }` | `{ stopped_tasks, halt_failed }` | `agent_id` echoes the path and `ended_run` was read by no client; `halt_failed` drives the stop toast |
+| `GET /router` | `{ running: [{ run_id, at }] }` | `{ routing: boolean }` | the router routes one utterance at a time, so clients only need whether it is routing |
+| SSE `router_started`, `router_finished` | `{ type, run_id, at }` | `{ type, at }` | routing runs from `router_started` to the next router event; no id to match |
+| SSE `router_failed` | `{ type, run_id, message, at }` | `{ type, message, at }` | `message` and `at` feed Thaali's failure toast and its log link |
+| `409 router_busy` | `{ error: { type, message, run_id, at } }` | `{ error: { type, message } }` | the client keeps its draft; nothing read the id or time |
+| `GET /agents/:id/logs`, `GET /logs`, `get_logs` | events `response`, `tool_result` | also `failure` (`payload.error`): a pass that stopped on an error | it is the thread's failure entry |
+| queue timeout | `503 run_busy` | `503 busy` | an agent's lock wait timed out |
+
+Client work this implies: Thaali and Khisso replace their sets of router run ids with one `routing` flag (true on `router_started` or `GET /router` `routing: true`, false on `router_finished` / `router_failed`), and drop `ended_run` (Khisso `StopResult.endedRun`, Thaali `StopResult.ended_run`) from their stop result types.
 
 Unchanged: `presence`, `running.working`, `agent_thought`, `agent_presence`, `message`, `work_changed`, `thread_read`, and every other route.
