@@ -214,9 +214,9 @@ Hath keeps the reverse-RPC gateway for the apps (`DeviceGateway`): presence hear
 | `get_agent` | id, system prompt, icon, parent and active flag for self or a direct child (any agent for the router) |
 | `get_logs` | activity (`response` / `tool_result`) for self or a direct child (any named agent for the router, which never reads its own) |
 | `get_messages` | message history for self or a direct child, newest first: `with` (an agent id or `ankur`), `search`, `since`, `before`, `limit` (max 100), `next_before`; the router names the agent and alone may add utterances (`include_utterances`) |
-| `set_reminder` | set a reminder of your own, once (`in`, `at`) or on a cadence (`every`), or change the one its `title` names; see [docs/reminders-api.md](docs/reminders-api.md) |
+| `set_reminder` | set a reminder of your own, once (`in`, `at`) or on a cadence (`every`), or change the one its `id` names (a `title` only names it); see [docs/reminders-api.md](docs/reminders-api.md) |
 | `list_reminders` | `{agent_id?, include_ended?}`: an agent's reminders, soonest first |
-| `cancel_reminder` | `{id \| title \| title_prefix}`: end your own reminders |
+| `cancel_reminder` | `{id}`: end one of your own reminders |
 | `my_activity` | `{kind?, host?, since?, agent_id?}`: what an agent did, newest first, from hath's activity record |
 
 ## Agent icons
@@ -235,7 +235,7 @@ Migration `0038_rolling_transcript` removed jobs, message statuses, answer-by an
 
 Migration `0039_drop_runs` removed runs: the `runs` table and `run_id` on `messages` and `agent_logs`. Each run that ended on an error became a `failure` log row (the run's id, at its end), and `agents.handled_seq` was set to the newest message to each agent outside a run the deploying restart left open, so boot recovery finds that run's messages. Everything it drops is first copied: `runs_backup_20261203` (whole), `messages_runs_backup_20261203` and `agent_logs_runs_backup_20261203` (`id`, `run_id`). The tables stay until Ankur drops them.
 
-**Reminders.** A reminder (`reminders`) is an agent's own later note to itself, one-shot or recurring, set with `set_reminder`: a note it wrote for itself, an optional title (unique per agent), a recurrence (set local times daily or on some weekdays, or an interval, optionally with `max_runs` and an `until` instant after which it ends; served as kind `daily`, `weekly` or `interval`; wall times in the box's zone, kept across daylight saving). Each firing delivers its note as a `reminder` message from the agent to itself, which starts a run or joins the one in progress like any message. The scheduler ticks from `[schedule].tick_seconds` and takes due rows at most once; a run missed while Hath was down fires once. The design, the tool and the API for the apps are in [docs/reminders-api.md](docs/reminders-api.md).
+**Reminders.** A reminder (`reminders`) is an agent's own later note to itself, one-shot or recurring, set with `set_reminder`: a note it wrote for itself, an optional title (a proper title, not unique; a reminder is addressed by id), a recurrence (set local times daily or on some weekdays, or an interval, optionally with `max_runs` and an `until` instant after which it ends; served as kind `daily`, `weekly` or `interval`; wall times in the box's zone, kept across daylight saving). Each firing delivers its note as a `reminder` message from the agent to itself, which starts a run or joins the one in progress like any message. The scheduler ticks from `[schedule].tick_seconds` and takes due rows at most once; a run missed while Hath was down fires once. The design, the tool and the API for the apps are in [docs/reminders-api.md](docs/reminders-api.md).
 
 ## Routes
 

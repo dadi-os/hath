@@ -127,8 +127,8 @@ export const threadReads = pgTable("thread_reads", {
  * A reminder: an agent's own later message to itself (see runtime/reminders.ts). One-shot when
  * `recurrence` is null (the row is deleted when it fires), recurring otherwise (`next_run_at` moves
  * on; the row goes inactive when `max_runs` ends it, or when it is cancelled). Each firing starts
- * the agent with a `reminder` message carrying the note. `title` is the agent's handle, unique
- * among its reminders.
+ * the agent with a `reminder` message carrying the note. `title` is what it is called, a short
+ * proper title that need not be unique; the id is its handle.
  */
 export const reminders = pgTable(
   "reminders",
@@ -149,7 +149,6 @@ export const reminders = pgTable(
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("reminders_agent_title_idx").on(table.agentId, table.title).where(sql`${table.title} IS NOT NULL`),
     index("reminders_next_run_at_idx").on(table.nextRunAt).where(sql`${table.active}`),
     check("reminders_title_check", sql`${table.title} IS NULL OR length(${table.title}) > 0`),
     check("reminders_runs_check", sql`${table.runs} >= 0`),

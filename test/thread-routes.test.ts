@@ -140,6 +140,7 @@ test("GET /agents/:id/thread serves the history: thread messages, and between th
       from_agent_id: null,
       to_agent_id: agentId,
       content: "look into it",
+      reminder_title: null,
       created_at: at(0).toISOString(),
     });
     const [reading, telling] = done.entries;

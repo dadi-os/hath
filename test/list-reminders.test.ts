@@ -24,8 +24,8 @@ test("list_reminders shows an agent's reminders soonest first, another's on requ
   const ctx = runtime.toolContext(agentId);
   await executeTool(ctx, toolCall("set_reminder", { title: "Weekly", every: { days: ["sun"], at: "13:00" }, note: "Do it." }));
   await executeTool(ctx, toolCall("set_reminder", { in: "1h", note: "check back" }));
-  await executeTool(ctx, toolCall("set_reminder", { title: "Old", every: { at: "07:00" }, note: "Retired duty." }));
-  await executeTool(ctx, toolCall("cancel_reminder", { title: "Old" }));
+  const old = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { title: "Old", every: { at: "07:00" }, note: "Retired duty." }))).content);
+  await executeTool(ctx, toolCall("cancel_reminder", { id: old.id }));
 
   const own = JSON.parse((await executeTool(ctx, toolCall("list_reminders", {}))).content);
   assert.deepEqual(own.reminders.map((row: { note: string }) => row.note), ["check back", "Do it."], "active ones, soonest first");

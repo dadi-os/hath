@@ -126,7 +126,7 @@ export type ReminderErrorCode =
   | "time_passed"
   | "too_far"
   | "reminder_not_found"
-  | "title_taken"
+  | "invalid_title"
   | "duplicate";
 
 /** The kind of a recurrence as the API names it. */
@@ -284,6 +284,8 @@ export type MessageRecord = {
   from_agent_id: string | null;
   to_agent_id: string | null;
   content: string;
+  /** What the reminder is called, on a `reminder` message that has a title; null on every other. */
+  reminder_title: string | null;
   created_at: string;
 };
 

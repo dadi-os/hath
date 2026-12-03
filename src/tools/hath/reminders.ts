@@ -1,11 +1,11 @@
 /**
  * The reminder tools: `set_reminder` sets a reminder, once or on a cadence, and changes one by its
- * title; `list_reminders` reads an agent's reminders; `cancel_reminder` ends one by id or title,
- * or a family by title prefix.
+ * id; `list_reminders` reads an agent's reminders and their ids; `cancel_reminder` ends one by id.
+ * A title is only what the reminder is called: any number of reminders may share one.
  */
 
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, like } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { agentIdSchema } from "../../agent-id.js";
 import { reminders, type ReminderRow } from "../../db/schema.js";
@@ -27,7 +27,7 @@ import {
 } from "../../runtime/reminders.js";
 import { WEEKDAYS, type Recurrence } from "../../types/domain.js";
 import { defineTool } from "../types.js";
-import { fail, failWithoutAgentIdentity, isUniqueViolation, ok, requireAgent, type ToolContext, type ToolExecResult } from "../shared.js";
+import { fail, failWithoutAgentIdentity, ok, requireAgent, type ToolContext, type ToolExecResult } from "../shared.js";
 
 const SUBJECT_CHARS = 60;
 
@@ -47,11 +47,22 @@ const setInput = z
     in: z.union([z.string(), z.number()]).optional(),
     at: z.string().optional(),
     every: everyInput.optional(),
+    id: z.string().uuid("id is a reminder id from set_reminder or list_reminders").optional(),
     title: z.string().trim().min(1, "title is empty: leave it out or name the reminder").max(120, "title is at most 120 characters").optional(),
   })
   .strict();
 
 type SetInput = z.infer<typeof setInput>;
+
+/** A title written as a handle: lowercase words joined by hyphens or underscores, no spaces ("x-replies"). */
+const HANDLE_TITLE = /^[a-z0-9]+([-_][a-z0-9]+)+$/;
+
+/** titleError is why a title is refused, or null when it reads as a title a person would write. */
+function titleError(title: string): string | null {
+  return HANDLE_TITLE.test(title)
+    ? `title "${title}" is a handle, not a title: write a short sentence-case title that says what it is, such as "Weekly content batch" or "Check Zuberi RCPD form reply"`
+    : null;
+}
 
 /** refused runs a reminder tool's body, turning its refusals into tool errors with their code in the log row. */
 async function refused(body: () => Promise<ToolExecResult>): Promise<ToolExecResult> {
@@ -99,14 +110,20 @@ function describe(row: ReminderRow, now: Date): Record<string, unknown> {
   };
 }
 
-/** saveReminder sets one of the caller's reminders, or changes the one its title names. */
+/** saveReminder sets a new reminder for the caller, or changes the one `id` names. */
 async function saveReminder(ctx: ToolContext, agentId: string, parsed: SetInput): Promise<ToolExecResult> {
   const now = new Date();
   if (parsed.in !== undefined && parsed.at !== undefined) {
     throw new ReminderError("invalid_request", 'give in or at, not both: in is a delay ("10m"), at a time ("18:00")');
   }
-  const [existing] =
-    parsed.title === undefined ? [] : await ctx.db.select().from(reminders).where(and(eq(reminders.agentId, agentId), eq(reminders.title, parsed.title)));
+  const problem = parsed.title === undefined ? null : titleError(parsed.title);
+  if (problem !== null) {
+    throw new ReminderError("invalid_title", problem);
+  }
+  const [existing] = parsed.id === undefined ? [] : await ctx.db.select().from(reminders).where(and(eq(reminders.agentId, agentId), eq(reminders.id, parsed.id)));
+  if (parsed.id !== undefined && existing === undefined) {
+    throw new ReminderError("reminder_not_found", "you have no reminder with that id; list_reminders shows yours, and without an id set_reminder makes a new one");
+  }
 
   const start =
     parsed.in !== undefined ? new Date(now.getTime() + parseDuration(parsed.in, "in") * 60_000) : parsed.at !== undefined ? resolveAt(parsed.at, now) : null;
@@ -142,7 +159,7 @@ async function saveReminder(ctx: ToolContext, agentId: string, parsed: SetInput)
   if (note === undefined) {
     throw new ReminderError("missing_note", "note is needed for a new reminder: write what to do when it comes back, for yourself");
   }
-  const title = parsed.title ?? null;
+  const title = parsed.title ?? existing?.title ?? null;
   if (existing === undefined) {
     const [twin] = await ctx.db
       .select()
@@ -151,27 +168,20 @@ async function saveReminder(ctx: ToolContext, agentId: string, parsed: SetInput)
     if (twin !== undefined) {
       throw new ReminderError(
         "duplicate",
-        `you already have this note as ${twin.title === null ? `reminder ${twin.id}` : `"${twin.title}"`} (${cadenceLabel(twin.recurrence, twin.runs)}); give its title to change it (every.at takes several times), or cancel_reminder it first`,
+        `you already have this note as ${twin.title === null ? "a reminder" : `"${twin.title}"`}, id ${twin.id} (${cadenceLabel(twin.recurrence, twin.runs)}); give its id to change it (every.at takes several times), or cancel_reminder it first`,
       );
     }
   }
 
   let row: ReminderRow | undefined;
-  try {
-    if (existing === undefined) {
-      [row] = await ctx.db.insert(reminders).values({ id: randomUUID(), agentId, title, note, recurrence, nextRunAt: next, active: true }).returning();
-    } else {
-      [row] = await ctx.db
-        .update(reminders)
-        .set({ note, recurrence, nextRunAt: next, active: true, ...(parsed.every !== undefined || revived ? { runs: 0 } : {}) })
-        .where(eq(reminders.id, existing.id))
-        .returning();
-    }
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      throw new ReminderError("title_taken", `you already have a reminder titled "${parsed.title}"; give the same title to change it`);
-    }
-    throw err;
+  if (existing === undefined) {
+    [row] = await ctx.db.insert(reminders).values({ id: randomUUID(), agentId, title, note, recurrence, nextRunAt: next, active: true }).returning();
+  } else {
+    [row] = await ctx.db
+      .update(reminders)
+      .set({ title, note, recurrence, nextRunAt: next, active: true, ...(parsed.every !== undefined || revived ? { runs: 0 } : {}) })
+      .where(eq(reminders.id, existing.id))
+      .returning();
   }
   if (row === undefined) {
     throw new Error("reminder write returned no row");
@@ -194,17 +204,17 @@ export const setReminder = defineTool({
   description: [
     "Start yourself later, once (in 10 minutes, at 6 PM, Friday at 9) or on a cadence (every weekday at 8, at three set times a day, every 20 minutes for three runs). When it fires, the note you left reaches you as a message headed with the reminder's title: write it for yourself, what to read, what to do, what done looks like.",
     "When: in (a delay) or at (a time) for once; every for a cadence. Local times are the box's zone and keep their wall time across daylight saving. A run missed while the box was down fires once.",
-    "title is your handle, unique among yours: the same title changes that reminder (only what you give changes, so in or at alone moves its next run) or sets a cancelled one again. Title anything recurring or that you may move.",
+    "A call without id makes a new reminder. To change one, give its id (from this tool's result or list_reminders): only what you give changes, so id with in or at alone moves its next run, and id sets a cancelled cadence again. title is what the reminder is called, here and in Ankur's app: a short, proper sentence-case title that says what it is, such as \"Weekly content batch\" or \"Check Zuberi RCPD form reply\". No kebab-case or snake_case handles, no date in it unless the date is the point. Titles need not be unique. Title anything recurring.",
     "One duty at several times a day is one reminder with several times. Space follow-ups with in (20m, 40m, 60m) or every {interval, max_runs}. Give a cadence its own minute rather than one other agents' checks share (7:00 PM). When a run finds nothing new, say so in a line and end.",
-    'Examples: {"in": "10m", "note": …}; later again, right after one fired: {"in": "5m", "note": …}; {"at": "18:00", "note": …}; {"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": …}; {"title": "Reddit sprint", "every": {"at": ["09:20", "13:10", "19:40"]}, "note": …}; {"title": "Verification mail", "every": {"interval": "20m", "max_runs": 3}, "note": …}; move a run: {"title": "Email triage", "in": "30m"}.',
-    "Returns { id, title, cadence, next_run (local words), next_run_at (ISO), changed }. list_reminders shows yours; cancel_reminder ends one.",
+    'Examples: {"in": "10m", "note": …}; later again, right after one fired: {"in": "5m", "note": …}; {"at": "18:00", "note": …}; {"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": …}; {"title": "Reddit sprint", "every": {"at": ["09:20", "13:10", "19:40"]}, "note": …}; {"title": "Verification mail", "every": {"interval": "20m", "max_runs": 3}, "note": …}; move a run: {"id": "<id of Email triage>", "in": "30m"}.',
+    "Returns { id, title, cadence, next_run (local words), next_run_at (ISO), changed }. list_reminders shows yours with their ids; cancel_reminder ends one by id.",
   ].join(" "),
   input: setInput,
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
-      note: { type: "string", description: "What to do when it fires, written for yourself. Needed for a new reminder; with a title you already have, replaces its note" },
+      note: { type: "string", description: "What to do when it fires, written for yourself. Needed for a new reminder; with an id, replaces its note" },
       in: { type: ["string", "number"], description: 'A delay from now: "10m", "2h", "1h30m", "1d", "1w", or minutes. Once; with every, when the first run may start' },
       at: {
         type: "string",
@@ -222,7 +232,8 @@ export const setReminder = defineTool({
           until: { type: "string", description: 'Run no later than this: a local date "2026-12-20" (through the end of that day), a local date and time "2026-12-20T18:00", or ISO 8601 with offset' },
         },
       },
-      title: { type: "string", description: "Your handle for it, unique among yours; the same title changes that reminder" },
+      id: { type: "string", description: "The id of a reminder of yours to change, from set_reminder or list_reminders; leave out to make a new one" },
+      title: { type: "string", description: 'What it is called: a short, proper sentence-case title ("Weekly content batch"), not a kebab-case handle; need not be unique' },
     },
   },
   async handler(ctx, parsed) {
@@ -267,60 +278,41 @@ export const listReminders = defineTool({
 
 const cancelInput = z
   .object({
-    id: z.string().uuid("id is a reminder id from set_reminder or list_reminders").optional(),
-    title: z.string().trim().min(1).optional(),
-    title_prefix: z.string().trim().min(2, "title_prefix needs at least two characters").optional(),
+    id: z.string().uuid("id is a reminder id from set_reminder or list_reminders"),
   })
   .strict();
 
 /**
- * cancelReminders ends the caller's active reminders picked by one id, title or title prefix: a
- * one-shot is deleted, a cadence goes inactive (set_reminder with its title sets it again).
+ * cancelReminder ends the caller's active reminder `id` names: a one-shot is deleted, a cadence
+ * goes inactive (set_reminder with its id sets it again).
  */
-async function cancelReminders(ctx: ToolContext, agentId: string, parsed: z.infer<typeof cancelInput>): Promise<ToolExecResult> {
-  const given = [parsed.id, parsed.title, parsed.title_prefix].filter((value) => value !== undefined).length;
-  if (given !== 1) {
-    throw new ReminderError("invalid_request", "give exactly one of id, title or title_prefix");
+async function cancelOne(ctx: ToolContext, agentId: string, parsed: z.infer<typeof cancelInput>): Promise<ToolExecResult> {
+  const [row] = await ctx.db.select().from(reminders).where(and(eq(reminders.agentId, agentId), eq(reminders.active, true), eq(reminders.id, parsed.id)));
+  if (row === undefined) {
+    throw new ReminderError("reminder_not_found", "you have no active reminder with that id; list_reminders shows yours");
   }
-  const conditions = [eq(reminders.agentId, agentId), eq(reminders.active, true)];
-  if (parsed.id !== undefined) {
-    conditions.push(eq(reminders.id, parsed.id));
+  if (row.recurrence === null) {
+    await ctx.db.delete(reminders).where(eq(reminders.id, row.id));
+  } else {
+    await ctx.db.update(reminders).set({ active: false }).where(eq(reminders.id, row.id));
   }
-  if (parsed.title !== undefined) {
-    conditions.push(eq(reminders.title, parsed.title));
-  }
-  if (parsed.title_prefix !== undefined) {
-    conditions.push(like(reminders.title, `${parsed.title_prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`));
-  }
-  const rows = await ctx.db.select().from(reminders).where(and(...conditions));
-  if (rows.length === 0) {
-    throw new ReminderError("reminder_not_found", `you have no active reminder with that ${parsed.id !== undefined ? "id" : parsed.title !== undefined ? "title" : "title prefix"}; list_reminders shows yours`);
-  }
-  for (const row of rows) {
-    if (row.recurrence === null) {
-      await ctx.db.delete(reminders).where(eq(reminders.id, row.id));
-    } else {
-      await ctx.db.update(reminders).set({ active: false }).where(eq(reminders.id, row.id));
-    }
-    await recordActivity(ctx.db, { agentId, kind: "reminder", subject: row.title ?? clip(row.note, SUBJECT_CHARS), digest: "cancelled" });
-  }
+  await recordActivity(ctx.db, { agentId, kind: "reminder", subject: row.title ?? clip(row.note, SUBJECT_CHARS), digest: "cancelled" });
   ctx.events.emit({ type: "schedules_changed", at: new Date().toISOString() });
-  return ok({ cancelled: rows.map((row) => ({ id: row.id, title: row.title, cadence: cadenceLabel(row.recurrence, row.runs) })) });
+  return ok({ cancelled: [{ id: row.id, title: row.title, cadence: cadenceLabel(row.recurrence, row.runs) }] });
 }
 
-/** Cancel one or more of the caller's own reminders. */
+/** Cancel one of the caller's own reminders. */
 export const cancelReminder = defineTool({
   name: "cancel_reminder",
   description:
-    'Cancel your own reminders: by id, by title, or every one whose title starts with title_prefix (a family such as "x-post-"). Give exactly one. A one-shot is gone; a cadence stops, and set_reminder with its title sets it again. Returns { cancelled: [{ id, title, cadence }] }.',
+    "Cancel one of your own reminders by its id (from set_reminder or list_reminders); to end several, call it once for each. A one-shot is gone; a cadence stops, and set_reminder with its id sets it again. Returns { cancelled: [{ id, title, cadence }] }.",
   input: cancelInput,
   inputSchema: {
     type: "object",
     additionalProperties: false,
+    required: ["id"],
     properties: {
       id: { type: "string", description: "The reminder's id, from set_reminder or list_reminders" },
-      title: { type: "string", description: "The reminder's title" },
-      title_prefix: { type: "string", description: "Cancel every one of yours whose title starts with this" },
     },
   },
   async handler(ctx, parsed) {
@@ -328,6 +320,6 @@ export const cancelReminder = defineTool({
       return failWithoutAgentIdentity();
     }
     const agentId = ctx.callerId;
-    return refused(() => cancelReminders(ctx, agentId, parsed));
+    return refused(() => cancelOne(ctx, agentId, parsed));
   },
 });

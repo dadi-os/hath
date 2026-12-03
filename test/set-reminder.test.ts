@@ -56,11 +56,13 @@ test("set_reminder refuses what it cannot read with a stable code, and the error
   await refused({ in: "2d", every: { interval: "1h", until: new Date(Date.now() + 86_400_000).toISOString() }, note: "x" }, /ends it before its first run/, "invalid_until");
   await refused({ in: "10m", note: "x", job: "continue" }, /Unrecognized key/);
   await refused({ in: "10m", note: "x", action: "list" }, /Unrecognized key/);
-  await refused({ in: "10m", note: "x", id: "00000000-0000-4000-8000-000000000999" }, /Unrecognized key/);
+  await refused({ in: "10m", note: "x", id: "00000000-0000-4000-8000-000000000999" }, /no reminder with that id/, "reminder_not_found");
+  await refused({ in: "10m", note: "x", title: "x-replies" }, /is a handle, not a title: write a short sentence-case title/, "invalid_title");
+  await refused({ in: "10m", note: "x", title: "reddit_sprint" }, /is a handle/, "invalid_title");
   assert.equal((await handle.db.select().from(reminders)).length, 0);
 });
 
-test("the same title changes a reminder: its cadence, or with in or at alone only its next run", async () => {
+test("the same id changes a reminder: its cadence, or with in or at alone only its next run", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
   const runtime = yieldingRuntime(handle.db, config);
@@ -72,14 +74,15 @@ test("the same title changes a reminder: its cadence, or with in or at alone onl
   const triage = await executeTool(ctx, toolCall("set_reminder", { title: "Email triage", every: { days: "weekdays", at: "08:00" }, note: "Run email triage: read the inbox, file, flag." }));
   assert.equal(triage.isError, false, triage.content);
   assert.equal(JSON.parse(triage.content).cadence, "weekdays 8:00 AM");
-  const changed = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { title: "Email triage", every: { days: "weekdays", at: "08:15" } }))).content);
+  const { id } = JSON.parse(triage.content);
+  const changed = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { id, every: { days: "weekdays", at: "08:15" } }))).content);
   assert.equal(changed.changed, true);
   const rows = await handle.db.select().from(reminders).where(eq(reminders.title, "Email triage"));
-  assert.equal(rows.length, 1, "the same title changes it");
+  assert.equal(rows.length, 1, "the same id changes it");
   assert.equal(rows[0]?.note, "Run email triage: read the inbox, file, flag.", "a change without a note keeps it");
   assert.deepEqual(rows[0]?.recurrence?.times, ["08:15"]);
 
-  const moved = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { title: "Email triage", in: "30m" }))).content);
+  const moved = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { id, in: "30m" }))).content);
   assert.match(moved.next_run, /\(in 30m\)$/);
   const [after] = await handle.db.select().from(reminders).where(eq(reminders.title, "Email triage"));
   assert.deepEqual(after?.recurrence?.times, ["08:15"], "in alone moves only the next run");
@@ -91,14 +94,14 @@ test("a new reminder with the same note as an active one is refused and names it
   const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
   const runtime = yieldingRuntime(handle.db, config);
   const ctx = runtime.toolContext(agentId);
-  await executeTool(ctx, toolCall("set_reminder", { title: "x-replies", every: { at: "09:30" }, note: "Reply session." }));
-  const twin = await executeTool(ctx, toolCall("set_reminder", { title: "x-replies-1330", every: { at: "13:30" }, note: "Reply session." }));
+  const replies = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { title: "X replies", every: { at: "09:30" }, note: "Reply session." }))).content);
+  const twin = await executeTool(ctx, toolCall("set_reminder", { title: "X replies later", every: { at: "13:30" }, note: "Reply session." }));
   assert.equal(twin.isError, true);
-  assert.match(twin.content, /you already have this note as "x-replies" \(daily 9:30 AM\); give its title to change it/);
+  assert.match(twin.content, new RegExp(`you already have this note as "X replies", id ${replies.id} \\(daily 9:30 AM\\); give its id to change it`));
   assert.equal(twin.audit.code, "duplicate");
-  const widened = await executeTool(ctx, toolCall("set_reminder", { title: "x-replies", every: { at: ["09:30", "13:30"] } }));
+  const widened = await executeTool(ctx, toolCall("set_reminder", { id: replies.id, every: { at: ["09:30", "13:30"] } }));
   assert.equal(JSON.parse(widened.content).cadence, "daily 9:30 AM, 1:30 PM");
-  await executeTool(ctx, toolCall("cancel_reminder", { title: "x-replies" }));
+  await executeTool(ctx, toolCall("cancel_reminder", { id: replies.id }));
   assert.equal((await executeTool(ctx, toolCall("set_reminder", { title: "again", every: { at: "10:00" }, note: "Reply session." }))).isError, false, "a cancelled one does not block");
   await runtime.waitUntilIdle();
 });
@@ -122,6 +125,20 @@ test("an until shows in what set_reminder and list_reminders return", async () =
 
 test("set_reminder's schema is the agent's manual: when, note and title, and every's fields", () => {
   const schema = setReminder.inputSchema as { properties: Record<string, { properties?: object }> };
-  assert.deepEqual(Object.keys(schema.properties).sort(), ["at", "every", "in", "note", "title"]);
+  assert.deepEqual(Object.keys(schema.properties).sort(), ["at", "every", "id", "in", "note", "title"]);
   assert.deepEqual(Object.keys(schema.properties.every!.properties!).sort(), ["at", "days", "interval", "max_runs", "until"]);
+});
+
+test("titles are not unique: the same title twice makes two reminders, and a title alone never changes one", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  const agentId = await insertAgent(handle.db, { id: "reminder-agent", systemPrompt: "agent" });
+  const ctx = yieldingRuntime(handle.db, config).toolContext(agentId);
+  const first = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { title: "Check the reply", in: "1h", note: "Look at the first thread." }))).content);
+  const second = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { title: "Check the reply", in: "2h", note: "Look at the second thread." }))).content);
+  assert.notEqual(first.id, second.id);
+  assert.equal(second.changed, false);
+  const rows = await handle.db.select().from(reminders).where(eq(reminders.title, "Check the reply"));
+  assert.equal(rows.length, 2);
+  const retitled = JSON.parse((await executeTool(ctx, toolCall("set_reminder", { id: first.id, title: "Check the first reply" }))).content);
+  assert.deepEqual([retitled.changed, retitled.title], [true, "Check the first reply"]);
 });

@@ -56,7 +56,7 @@ type WorkEntry =
 type InFlight = { step: number; thinking: string; started_at: string };
 ```
 
-`MessageRecord` is the shape `GET /agents/:id/messages` uses: `{ id, seq, kind, from_agent_id, to_agent_id, content, created_at }`.
+`MessageRecord` is the shape `GET /agents/:id/messages` uses: `{ id, seq, kind, from_agent_id, to_agent_id, content, reminder_title, created_at }`. A reminder firing is an arrival (an entry of `type: "message"` inside its work block, `kind: "reminder"`, `content` the note) whose `reminder_title` is the plain title the reminder is called ("Weekly content batch"), or null when it had none; it is null on every other kind. A client shows the title, not the note, as the reminder's line, outside the "worked for" summary.
 
 ### Pages
 

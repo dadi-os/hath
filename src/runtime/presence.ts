@@ -98,7 +98,7 @@ export const TOOL_ACTIVITY: Record<string, (input: Input) => string> = {
   modify_agent_prompt: (input) => `Updating ${arg(input, "agent_id") ?? "an agent"}`,
   set_reminder: (input) => (arg(input, "title") !== undefined ? `Setting reminder “${arg(input, "title")}”` : "Setting a reminder"),
   list_reminders: () => "Checking reminders",
-  cancel_reminder: (input) => (arg(input, "title") !== undefined ? `Cancelling reminder “${arg(input, "title")}”` : "Cancelling a reminder"),
+  cancel_reminder: () => "Cancelling a reminder",
   get_device: () => "Checking the house",
   control_device: () => "Controlling the house",
   yield: () => "Wrapping up",

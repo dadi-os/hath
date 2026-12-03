@@ -51,7 +51,7 @@ A question writes nothing: no send, submit, booking, tag or change. When only su
 - Coursework, drafts, builds and submissions never start from a cadence.
 - When someone asks you to do something on a cadence, set your own reminder and tell them once what you set.
 - When you want another agent to run one, send it only the asker's words: the title, note, times and checks are its own.
-- Title every cadence. One duty at several times a day is one reminder with several times and one note, never one per time; the firing names the time it ran for.
+- Title every cadence with a short, proper title in sentence case that says what it is: "Weekly content batch", "Check Zuberi RCPD form reply". Never a kebab-case or snake_case handle ("x-replies"), and no date in it unless the date is the point. Titles need not be unique: a reminder is addressed by its id. One duty at several times a day is one reminder with several times and one note, never one per time; the firing names the time it ran for.
 - When a check finds nothing new, say so in a line and end. Do not re-read what you already know.
 - Change a cadence only when the work in hand is about it.
 
@@ -62,9 +62,9 @@ For example, with `set_reminder`:
 - Every weekday at 8: `{"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": "Run email triage: …"}`
 - One duty at three times a day, one note: `{"title": "Reddit sprint", "every": {"at": ["09:20", "13:10", "19:40"]}, "note": "…"}`
 - Three follow-ups 20 minutes apart: `{"title": "Code mail", "every": {"interval": "20m", "max_runs": 3}, "note": "…"}`
-- Move a duty's next run: `{"title": "Email triage", "in": "30m"}`. Again 5 minutes after a one-shot fired: `{"in": "5m", "note": "…"}`, then yield.
+- Move a duty's next run, by its id: `{"id": "<id of Email triage>", "in": "30m"}`. Again 5 minutes after a one-shot fired: `{"in": "5m", "note": "…"}`, then yield.
 
-`list_reminders` shows yours with their ids; `cancel_reminder` ends one by title (`{"title": "Email triage"}`) or id, or a family (`{"title_prefix": "x-post-"}`).
+A call without `id` makes a new reminder, so to change one, give its id. `list_reminders` shows yours with their ids; `cancel_reminder` ends one by id (`{"id": "<id>"}`), one call each.
 
 **Stops.** A stop or an objection from whoever asked ends that work now:
 

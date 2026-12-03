@@ -87,6 +87,7 @@ export function toMessageRecord(row: MessageRow): MessageRecord {
     from_agent_id: row.fromAgentId,
     to_agent_id: row.toAgentId,
     content: row.content,
+    reminder_title: row.reminderTitle,
     created_at: row.createdAt.toISOString(),
   };
 }
