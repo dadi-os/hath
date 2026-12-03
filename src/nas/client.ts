@@ -426,6 +426,9 @@ function mapNasError(err: unknown): HathError {
   }
   if (axios.isAxiosError(err)) {
     if (!err.response) {
+      if (err.code === "ECONNABORTED" || err.code === "ETIMEDOUT") {
+        return new HathError(502, "nas", "Nas did not answer in time");
+      }
       return new HathError(502, "nas", "Nas is unreachable");
     }
     const status = err.response.status;
