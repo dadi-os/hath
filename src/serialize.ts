@@ -75,7 +75,7 @@ export function toReminderRecord(row: ReminderRow): ReminderRecord {
   };
 }
 
-/** The most characters of one tool result a work detail carries; the whole row is `GET /agents/:id/logs/:log_id`. */
+/** The most characters of one tool result a thread entry carries; the whole row is `GET /agents/:id/logs/:log_id`. */
 export const TOOL_RESULT_MAX_CHARS = 8_000;
 
 /** Map a message row to the API record shared by the thread routes and tools. */
@@ -119,7 +119,7 @@ const thinkingBlock = z.object({ type: z.literal("thinking"), thinking: z.string
 const textBlock = z.object({ type: z.literal("text"), text: z.string() });
 const toolUseBlock = z.object({ type: z.literal("tool_use"), id: z.string(), name: z.string(), input: z.unknown() });
 
-/** A tool result row reduced for a work detail: its id and the cut result. */
+/** A tool result row reduced for a thread entry: its id and the cut result. */
 export type ToolResultRow = { logId: string; result: ToolCallResult };
 
 /**

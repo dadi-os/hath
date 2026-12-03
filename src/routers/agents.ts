@@ -3,7 +3,8 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { listHumanMessages, markThreadRead } from "../db/messages.js";
-import { loadThreadPage, loadWorkPage } from "../db/timeline.js";
+import { loadThreadPage } from "../db/timeline.js";
+import { decodeCursor } from "../timeline.js";
 import { agentLogs, agents, watches } from "../db/schema.js";
 import type { AgentRow, WatchRow } from "../db/schema.js";
 import type { HelperTask } from "../nas/client.js";
@@ -21,13 +22,10 @@ import {
   logParam,
   logsQuery,
   parse,
-  parseCursor,
   sessionLogQuery,
   sessionParam,
   threadReadBody,
   threadQuery,
-  workParam,
-  workQuery,
 } from "./schemas.js";
 
 /** What a response shows beyond the stored rows: Nas's tasks and every agent's watch. */
@@ -151,18 +149,18 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
   app.get("/agents/:id/thread", async (request) => {
     const { id } = parse(idParam, request.params);
     const query = parse(threadQuery, request.query);
-    const before = parseCursor(query.before, 1);
+    const before = query.before === undefined ? undefined : decodeCursor(query.before);
+    if (query.before !== undefined && before === undefined) {
+      throw new HathError(422, "invalid_cursor", `before: ${JSON.stringify(query.before)} is not a cursor Hath gave`);
+    }
     await requireAgent(app.db, id);
-    return loadThreadPage(app.db, id, { limit: query.limit, ...(before !== undefined ? { before } : {}), now: Date.now() * 1000 });
-  });
-
-  app.get("/agents/:id/work/:work_id", async (request) => {
-    const { id, work_id } = parse(workParam, request.params);
-    const query = parse(workQuery, request.query);
-    const before = parseCursor(query.before, 1);
-    await requireAgent(app.db, id);
-    const page = await loadWorkPage(app.db, id, work_id, { limit: query.limit, ...(before !== undefined ? { before } : {}), now: Date.now() * 1000 });
-    return { entries: page.entries, next_before: page.next_before, in_flight: page.running ? app.runtime.thoughts.current(id) : null };
+    return loadThreadPage(app.db, id, {
+      limit: query.limit,
+      ...(before !== undefined ? { before } : {}),
+      now: Date.now() * 1000,
+      working: app.runtime.runOf(id) !== null,
+      inFlight: app.runtime.thoughts.current(id),
+    });
   });
 
   app.post("/agents/:id/stop", async (request) => {

@@ -318,7 +318,7 @@ export type ToolCallRecord = {
   result: ToolCallResult | null;
 };
 
-/** One model turn as the work detail shows it (see docs/thread-api.md). */
+/** One model turn as a work block's entries show it (see docs/thread-api.md). */
 export type TurnEntry = {
   ord: number;
   at: string;
@@ -329,9 +329,18 @@ export type TurnEntry = {
   calls: ToolCallRecord[];
 };
 
+/** One entry of a work block: a model turn, a message that reached the agent and is no thread message, or a failure. */
+export type WorkEntry =
+  | TurnEntry
+  | { ord: number; at: string; type: "message"; message: MessageRecord }
+  | { ord: number; at: string; type: "failure" };
+
+/** The model call an agent has in flight: its summarized thinking so far, as the running block's `in_flight`. */
+export type InFlightThought = { step: number; thinking: string; started_at: string };
+
 /**
- * A "worked for" block of an agent's thread: its work between two adjacent thread messages
- * (see docs/thread-api.md and timeline.ts).
+ * A "worked for" block of an agent's thread: everything it did between two adjacent thread
+ * messages, with the entries a page holds (see docs/thread-api.md and timeline.ts).
  */
 export type WorkItem = {
   type: "work";
@@ -345,14 +354,16 @@ export type WorkItem = {
   tool_calls: number;
   usage: WorkUsage;
   running: boolean;
+  /** Its newest entry is a failure. */
   failed: boolean;
+  /** The block's entries on this page, oldest first. */
+  entries: WorkEntry[];
+  /** The model call in flight, on the running block only. */
+  in_flight: InFlightThought | null;
 };
 
 /** One item of an agent's thread: a message between Ankur and the agent, or a work block. */
 export type ThreadItem = { type: "message"; message: MessageRecord } | WorkItem;
-
-/** One entry of a work block's detail: a model turn, or a message that reached the agent and is no thread message. */
-export type WorkEntry = TurnEntry | { ord: number; at: string; type: "message"; message: MessageRecord };
 
 /** The tool that sends a message: every agent's voice, and the router's. */
 export const SEND_MESSAGE = "send_message";

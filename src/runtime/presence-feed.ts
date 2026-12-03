@@ -4,7 +4,7 @@
  * one sent. `GET /agents` stays the source of truth; the stream has no replay.
  */
 
-import type { AgentPresence } from "../types/domain.js";
+import type { AgentPresence, InFlightThought } from "../types/domain.js";
 import type { RuntimeLog } from "./engine.js";
 import type { EventBus, RuntimeEvent } from "./events.js";
 
@@ -143,8 +143,6 @@ export type ThoughtStep = {
   timer: NodeJS.Timeout | undefined;
 };
 
-/** The step an agent has in flight, as a running work block's `in_flight` shows it. */
-export type InFlightThought = { step: number; thinking: string; started_at: string };
 
 /**
  * ThoughtFeed sends `agent_thought` events while an agent's model call streams its summarized

@@ -1,6 +1,6 @@
 /**
  * The `work_changed` events (docs/thread-api.md): an agent's work changed, so clients refetch the
- * thread's newest page and the open work block. At most one per agent per interval while it works,
+ * thread's newest page. At most one per agent per interval while it works,
  * and one at once when it goes idle.
  */
 

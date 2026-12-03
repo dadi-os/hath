@@ -118,17 +118,19 @@ test("a running agent is working with its step in flight, and agent_presence fol
   await app.close();
 });
 
-test("a step's streamed thinking goes out as agent_thought and reads whole from the running work block, and the response row is written whole as before", async () => {
+test("a step's streamed thinking goes out as agent_thought and reads whole from the thread's running block, and the response row is written whole as before", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "thinker", systemPrompt: "thinks", icon: "brain" });
-  let midStep: { in_flight: { step: number; thinking: string; started_at: string } | null } | undefined;
+  type Page = { items: Array<{ type: string; running?: boolean; in_flight?: { step: number; thinking: string; started_at: string } | null }> };
+  const running = (page: Page | undefined) => page?.items.find((item) => item.type === "work" && item.running === true);
+  let midStep: Page | undefined;
   const { app, runtime } = await appWith(
     mockDwar({
       agent: async (_request, _signal, hooks) => {
         hooks?.onThinking("**Checking the syllabus**\n\n");
         hooks?.onThinking("The exam is on Friday.");
         await new Promise((resolve) => setTimeout(resolve, 50));
-        midStep = (await app.inject({ method: "GET", url: "/agents/thinker/work/work-start" })).json();
+        midStep = (await app.inject({ method: "GET", url: "/agents/thinker/thread" })).json();
         return {
           provider: "anthropic",
           content: [
@@ -156,10 +158,14 @@ test("a step's streamed thinking goes out as agent_thought and reads whole from 
     [["thinker", 1, 1, "**Checking the syllabus** The exam is on Friday.", "**Checking the syllabus**\n\nThe exam is on Friday."]],
     "deltas that arrive together go out as one thought: the tail on one line, and the whole text",
   );
-  assert.equal(midStep?.in_flight?.step, 1);
-  assert.equal(midStep?.in_flight?.thinking, "**Checking the syllabus**\n\nThe exam is on Friday.", "a running block shows its step's whole thinking");
-  const after = (await app.inject({ method: "GET", url: "/agents/thinker/work/work-start" })).json() as { in_flight: unknown };
-  assert.equal(after.in_flight, null, "a finished block has nothing in flight");
+  assert.equal(running(midStep)?.in_flight?.step, 1);
+  assert.equal(running(midStep)?.in_flight?.thinking, "**Checking the syllabus**\n\nThe exam is on Friday.", "a running block shows its step's whole thinking");
+  const after = (await app.inject({ method: "GET", url: "/agents/thinker/thread" })).json() as Page;
+  assert.deepEqual(
+    after.items.map((item) => [item.type, item.running, item.in_flight]),
+    [["work", false, null]],
+    "a finished block has nothing in flight",
+  );
   const logs = (await app.inject({ method: "GET", url: "/agents/thinker/logs?event=response" })).json() as { logs: { payload: { content: unknown[] } }[] };
   assert.deepEqual(logs.logs[0]?.payload.content[0], { type: "thinking", thinking: "**Checking the syllabus**\n\nThe exam is on Friday.", signature: "sig" });
   await app.close();

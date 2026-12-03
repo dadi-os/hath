@@ -41,7 +41,7 @@ export type RuntimeEvent =
       reset?: true;
       at: string;
     }
-  /** An agent's work changed (see work-feed.ts): clients refetch the thread's newest page and the open work block. */
+  /** An agent's work changed (see work-feed.ts): clients refetch the thread's newest page. */
   | { type: "work_changed"; agent_id: string; at: string }
   /** A router run began; `run_id` ties it to its `router_finished` or `router_failed`, and runs can overlap. */
   | { type: "router_started"; run_id: string; at: string }
