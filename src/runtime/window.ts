@@ -7,14 +7,14 @@
  * calls, or with the note that followed a turn that called none). A tool call never loses its
  * result and a result never loses its call, because both live in one unit.
  *
- * Steps of the run in progress replay whole, thinking included, so the provider can continue its
- * tool loop. When the run ends its steps settle: their thinking is dropped (a later run never
+ * Steps of the work in progress replay whole, thinking included, so the provider can continue its
+ * tool loop. When the work ends its steps settle: their thinking is dropped (later work never
  * replays it), a turn that called no tool goes with its note, and a result over
  * SETTLED_RESULT_MAX_CHARS, or one holding an image, reads as a receipt naming the file it was
  * saved to. Settling is the one time older entries change, so the provider's cached prefix holds
- * from one run to the next up to where the last run began.
+ * from one stretch of work to the next up to where the last began.
  *
- * Before each call the prompt is fitted: while it would pass `limit - margin` tokens, the run's
+ * Before each call the prompt is fitted: while it would pass `limit - margin` tokens, the work's
  * thinking leaves first (the newest turn's stays), then the oldest units leave in one jump down to
  * `limit - margin - trim`, so the cached prefix survives the steps between jumps; when the cache
  * has gone cold anyway the jump is only as large as it must be. A newest step that alone passes
@@ -49,7 +49,7 @@ export const CONTINUE_TURN = "[continue] The text you just wrote reached no one:
 export const CAPPED_TURN =
   "[continue] Your last turn ran out of output room while thinking and did nothing, and that thinking is gone. Do not plan it all again in your head: take the next step now, and for a large piece of work write the plan down first (a file, or a message) and then act on it a part at a time.";
 
-/** How many turns in a row may run out of output room while thinking before the run stops. */
+/** How many turns in a row may run out of output room while thinking before the work stops. */
 export const CAPPED_TURNS_MAX = 3;
 
 /** How a result shown as its receipt opens (see receipt). */
@@ -72,7 +72,7 @@ const RECEIPT_HEAD_CHARS = 200;
 export const TRIMMED_TURN =
   "[trimmed] A note from hath, not a message: older entries of your transcript are out of view. get_messages, get_logs, my_activity and recall_memory reach them.";
 
-/** Introduces the actions of the current run's steps that left the view, listed after TRIMMED_TURN. */
+/** Introduces the actions of the current work's steps that left the view, listed after TRIMMED_TURN. */
 const TRIMMED_ACTIONS = "Actions this run's earlier steps took, which left your view. They ran; never redo one:";
 
 /**
@@ -94,8 +94,8 @@ export const DATA_CHARS_PER_TOKEN = 1.7;
  */
 export const IMAGE_TOKEN_ESTIMATE = 1600;
 
-/** How many images the run in progress shows at once: the newest. Older ones read as receipts. */
-export const RUN_IMAGES_KEPT = 3;
+/** How many images the work in progress shows at once: the newest. Older ones read as receipts. */
+export const WORK_IMAGES_KEPT = 3;
 
 /**
  * How long a prompt prefix stays cached after it was last read: Dwar marks the end of the settled
@@ -124,8 +124,8 @@ type MessageUnit = { kind: "message"; text: string; weight: Weight };
 
 type StepUnit = {
   kind: "step";
-  /** The run that took the step; null for one loaded from the log. */
-  run: string | null;
+  /** The work that took the step; null for one loaded from the log. */
+  work: string | null;
   /** The model turn as the provider returned it. */
   turn: DwarMessage;
   /** Its tool results, in call order; empty for a turn that called no tool. */
@@ -136,7 +136,7 @@ type StepUnit = {
   outputTokens: number | null;
   /** True while the turn replays its thinking. */
   thinking: boolean;
-  /** True once its run ended (see settle). */
+  /** True once its work ended (see settle). */
   settled: boolean;
   /** The tool_use ids whose results read as receipts. */
   receipts: Set<string>;
@@ -160,9 +160,9 @@ export class ContextWindow {
   private trimmed = false;
   /** The newest message seq folded in. */
   private seenThrough = 0;
-  /** The run in progress, or null between runs. */
-  private run: string | null = null;
-  /** The current run's steps that a trim took out of view, for the trimmed note. */
+  /** The agent's work in progress, or null while it is idle. */
+  private work: string | null = null;
+  /** The current work's steps that a trim took out of view, for the trimmed note. */
   private trimmedActions: DwarMessage[] = [];
   private note: { text: string; weight: Weight } | null = null;
   private fixed: { key: string; weight: Weight } | null = null;
@@ -195,9 +195,9 @@ export class ContextWindow {
     return this.seenThrough;
   }
 
-  /** beginRun starts run `runId`: steps from here replay their thinking until it ends. */
-  beginRun(runId: string): void {
-    this.run = runId;
+  /** beginWork starts work `workId`: steps from here replay their thinking until it ends. */
+  beginWork(workId: string): void {
+    this.work = workId;
     this.cappedRun = 0;
   }
 
@@ -211,13 +211,13 @@ export class ContextWindow {
   }
 
   /**
-   * pushStep appends one step of the run in progress: the model turn and its results, or the note
-   * that followed a turn that called no tool. Images past RUN_IMAGES_KEPT in the run read as receipts.
+   * pushStep appends one step of the work in progress: the model turn and its results, or the note
+   * that followed a turn that called no tool. Images past WORK_IMAGES_KEPT in the work read as receipts.
    */
   pushStep(turn: DwarMessage, after: { results: DwarToolResultBlock[] } | { note: string }, outputTokens: number): void {
     const unit: StepUnit = {
       kind: "step",
-      run: this.run,
+      work: this.work,
       turn,
       results: "results" in after ? after.results : [],
       note: "note" in after ? after.note : null,
@@ -243,14 +243,14 @@ export class ContextWindow {
     return this.yieldedAt === this.pushes;
   }
 
-  /** noteTurn counts a turn toward the run of capped turns, or resets the run; returns the run's length. */
+  /** noteTurn counts a turn toward the streak of capped turns, or resets it; returns the streak's length. */
   noteTurn(capped: boolean): number {
     this.cappedRun = capped ? this.cappedRun + 1 : 0;
     return this.cappedRun;
   }
 
   /**
-   * settle ends the run in progress: its steps drop their thinking, a turn that called no tool goes
+   * settle ends the work in progress: its steps drop their thinking, a turn that called no tool goes
    * with its note, and large or image results read as receipts (see the module doc).
    */
   settle(): void {
@@ -267,7 +267,7 @@ export class ContextWindow {
         this.reweigh(unit);
       }
     }
-    this.run = null;
+    this.work = null;
     this.trimmedActions = [];
     this.yieldedAt = this.pushes;
   }
@@ -284,7 +284,7 @@ export class ContextWindow {
     }
     const ceiling = this.limits.limitTokens - this.limits.marginTokens;
     if (this.total() > ceiling) {
-      this.dropRunThinking();
+      this.dropWorkThinking();
     }
     if (this.total() > ceiling) {
       const cold = this.lastCallAt === undefined || now.getTime() - this.lastCallAt >= CACHE_WARM_MS;
@@ -340,7 +340,7 @@ export class ContextWindow {
   /**
    * view is what the call sends: the trimmed note when older entries left (or the oldest unit is a
    * step, which cannot open a conversation), then every unit, with the one-hour cache mark on the
-   * end of what the next run will resend unchanged: the last unit before the run's first step.
+   * end of what the next work will resend unchanged: the last unit before the work's first step.
    */
   private view(): DwarMessage[] {
     const out: DwarMessage[] = [];
@@ -376,7 +376,7 @@ export class ContextWindow {
     return this.note;
   }
 
-  /** dropOldest takes the oldest unit out of view, keeping the actions of a step of the run in progress for the note. */
+  /** dropOldest takes the oldest unit out of view, keeping the actions of a step of the work in progress for the note. */
   private dropOldest(): void {
     const unit = this.units.shift()!;
     if (unit.kind === "step" && !unit.settled) {
@@ -385,8 +385,8 @@ export class ContextWindow {
     this.trimmed = true;
   }
 
-  /** dropRunThinking drops the thinking of every step of the run in progress but the newest, which the provider needs to continue its tool loop. */
-  private dropRunThinking(): void {
+  /** dropWorkThinking drops the thinking of every step of the work in progress but the newest, which the provider needs to continue its tool loop. */
+  private dropWorkThinking(): void {
     const steps = this.units.filter((unit): unit is StepUnit => unit.kind === "step" && unit.thinking);
     for (const unit of steps.slice(0, -1)) {
       unit.thinking = false;
@@ -409,7 +409,7 @@ export class ContextWindow {
     }
   }
 
-  /** clearOldImages shows the run's oldest images as receipts once it holds more than RUN_IMAGES_KEPT; the newest step keeps its own. */
+  /** clearOldImages shows the work's oldest images as receipts once it holds more than WORK_IMAGES_KEPT; the newest step keeps its own. */
   private clearOldImages(): void {
     const live = this.units.flatMap((unit) =>
       unit.kind === "step" && !unit.settled
@@ -418,7 +418,7 @@ export class ContextWindow {
     );
     let shown = live.reduce((sum, { block }) => sum + imageCount(block.content), 0);
     for (const { unit, block } of live.slice(0, -1)) {
-      if (shown <= RUN_IMAGES_KEPT) {
+      if (shown <= WORK_IMAGES_KEPT) {
         return;
       }
       unit.receipts.add(block.tool_use_id);
@@ -431,7 +431,7 @@ export class ContextWindow {
   private settledStep(turn: DwarMessage, results: DwarToolResultBlock[]): StepUnit {
     const unit: StepUnit = {
       kind: "step",
-      run: null,
+      work: null,
       turn,
       results,
       note: null,

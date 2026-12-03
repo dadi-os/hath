@@ -1,7 +1,7 @@
 /**
- * Action records: hath's own account of what an agent did inside one run, built
+ * Action records: hath's own account of what an agent did inside one stretch of work, built
  * from its tool calls and their results. The window trims its oldest steps at the
- * prompt limit, and the `[trimmed]` note lists the actions the run's own trimmed steps
+ * prompt limit, and the `[trimmed]` note lists the actions the work's own trimmed steps
  * took (see window.ts), so a trimmed agent never redoes a click or a send it can no
  * longer see. Beyond that, the agent's tool log (get_logs) holds what it did.
  */
@@ -20,7 +20,7 @@ import {
 } from "../types/domain.js";
 
 /**
- * Tools whose calls change something outside the run — a page, a file, an account,
+ * Tools whose calls change something outside the agent — a page, a file, an account,
  * a device, an agent, a schedule, memory — so a record shows their outcome. Every other
  * recorded call is a read, which a record shows by its size.
  */
@@ -78,7 +78,7 @@ export function resultText(content: DwarToolResultBlock["content"]): string {
  * it made (UNRECORDED_TOOLS aside). An action shows its clipped input and outcome; a
  * read shows what it read and how large the result was, since its content is what
  * fills a prompt. A result too long to show whole names the file it was saved to, so a
- * later run reads it back with read_file instead of running the tool again. With
+ * later step reads it back with read_file instead of running the tool again. With
  * `actionsOnly` (a trimmed note, which must stay small) reads are left
  * out. Null when the turn made no call the record shows.
  */

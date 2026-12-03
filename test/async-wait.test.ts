@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { migrate } from "../src/db/migrate.js";
-import { pendingAsync, runs, watches } from "../src/db/schema.js";
+import { agents, messages, pendingAsync, watches } from "../src/db/schema.js";
 import { reportLostAsync } from "../src/runtime/async.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
@@ -49,7 +49,7 @@ const call = (id: string, name: string, input: unknown) => ({ type: "tool_use" a
 
 /** Delivery that runs no agent, so a test sets the scene without a wake racing it. */
 function quiet(runtime: ReturnType<typeof harness>["runtime"]) {
-  return { ...runtime.deliver, enqueue: () => randomUUID(), preempt: () => {} };
+  return { ...runtime.deliver, enqueue: () => {}, preempt: () => {} };
 }
 
 test("ingest_memory returns what Yaad stored in the call, and a failure comes back as an error with nothing left pending", async () => {
@@ -132,28 +132,29 @@ test("a run's end watches the agent's unanswered asks and working helper tasks, 
   assert.deepEqual((await handle.db.select().from(watches).where(eq(watches.agentId, "waiter")))[0]?.targets, ["task/browser/1"], "an answered ask is no longer waited on");
 });
 
-test("a reply is not an ask: a message to an agent whose message arrived in the run that sent it", async () => {
+test("a reply is not an ask: a message to an agent whose message was the newest between the two", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "waiter", systemPrompt: "waits" });
   await insertAgent(handle.db, { id: "other", systemPrompt: "other" });
   const { runtime, nas } = harness();
-  const runId = randomUUID();
-  await handle.db.insert(runs).values({ id: runId, agentId: "waiter", openedByMessageId: null, startedAt: new Date(Date.now() - 60_000) });
-  await deliverAgentMessage({ ...quiet(runtime), enqueue: () => runId }, { fromAgentId: "other", toAgentId: "waiter", content: "can you check?" });
+  await deliverAgentMessage(quiet(runtime), { fromAgentId: "other", toAgentId: "waiter", content: "can you check?" });
   await deliverAgentMessage(quiet(runtime), { fromAgentId: "waiter", toAgentId: "other", content: "Checked: it is Thursday." });
   assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, [], "answering other is not waiting on it");
+  await deliverAgentMessage(quiet(runtime), { fromAgentId: "waiter", toAgentId: "other", content: "And can you book it?" });
+  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, ["other"], "a second message after its own answer asks again");
 });
 
-test("an ask is no longer waited on once the agent asked has run since and is idle with nothing pending", async () => {
+test("an ask is no longer waited on once the agent asked has handled it and is idle with nothing pending", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "waiter", systemPrompt: "waits" });
   await insertAgent(handle.db, { id: "other", systemPrompt: "other" });
   const { runtime, nas } = harness();
   await deliverAgentMessage(quiet(runtime), { fromAgentId: "waiter", toAgentId: "other", content: "what do you know?" });
-  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, ["other"], "it has not run since the ask");
+  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, ["other"], "it has not handled the ask");
 
-  await handle.db.insert(runs).values({ id: randomUUID(), agentId: "other", startedAt: new Date(Date.now() + 1_000), endedAt: new Date(Date.now() + 2_000) });
-  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, [], "it ran and yielded without answering, so nothing is coming");
+  const [ask] = await handle.db.select({ seq: messages.seq }).from(messages).where(eq(messages.toAgentId, "other"));
+  await handle.db.update(agents).set({ handledSeq: ask!.seq }).where(eq(agents.id, "other"));
+  assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, [], "it handled the ask without answering, so nothing is coming");
 
   await handle.db.insert(watches).values({ agentId: "other", targets: ["task/browser/9"], dueAt: new Date(Date.now() + 60_000) });
   assert.deepEqual((await pendingItems(handle.db, nas, "waiter")).asks, ["other"], "it waits on something of its own, so it may still answer");

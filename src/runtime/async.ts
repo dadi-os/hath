@@ -29,7 +29,6 @@ export function deliverDeps(ctx: ToolContext): DeliverDeps {
     events: ctx.events,
     enqueue: ctx.enqueue,
     preempt: ctx.preempt,
-    runOf: ctx.runOf,
     ...(ctx.work !== undefined ? { work: ctx.work } : {}),
   };
 }

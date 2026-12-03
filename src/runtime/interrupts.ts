@@ -1,9 +1,9 @@
-/** Per-agent, in-memory control of the run in progress: what cancels its model call, and its stop flag. Dies with the process. */
+/** Per-agent, in-memory control of the work in progress: what cancels its model call, and its stop flag. Dies with the process. */
 
 /**
  * Interrupts lets the rest of hath act on an agent's running loop. A message from Ankur cancels
  * the model call in flight (`preempt`), so the loop reads it before
- * going on; a stop (`stop`) also ends the run at its next step. Nothing here touches an agent
+ * going on; a stop (`stop`) also ends the pass at its next step. Nothing here touches an agent
  * whose loop is not running.
  */
 export class Interrupts {
@@ -51,17 +51,17 @@ export class Interrupts {
     return true;
   }
 
-  /** hold counts the stops of the agent so far; a run queued under an earlier count was queued before a stop and must not start (see heldSince). */
+  /** hold counts the stops of the agent so far; a pass queued under an earlier count was queued before a stop and must not start (see heldSince). */
   hold(agentId: string): void {
     this.holds.set(agentId, this.generation(agentId) + 1);
   }
 
-  /** generation is the agent's stop count now, taken when a run is queued. */
+  /** generation is the agent's stop count now, taken when a pass is queued. */
   generation(agentId: string): number {
     return this.holds.get(agentId) ?? 0;
   }
 
-  /** heldSince is true when the agent was stopped after a run queued at `generation`. */
+  /** heldSince is true when the agent was stopped after a pass queued at `generation`. */
   heldSince(agentId: string, generation: number): boolean {
     return this.generation(agentId) !== generation;
   }

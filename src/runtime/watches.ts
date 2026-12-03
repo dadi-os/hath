@@ -1,5 +1,5 @@
 /**
- * What an agent is waiting on: its pending items, recorded when a run ends with any
+ * What an agent is waiting on: its pending items, recorded when its work ends with any
  * (see loop.ts). A watch is a row, so a restart keeps it: the scheduler's tick wakes the agent
  * with facts when one falls due, and the awaited result or message wakes it on its own
  * (deliver.ts takes the watch then). A watch is dropped when the agent next runs, since an
@@ -64,7 +64,7 @@ export async function resetWaitChecks(db: Db, agentId: string): Promise<void> {
 }
 
 /**
- * armImplicitWait records the wait of a run that ended with pending items, delayed by how many
+ * armImplicitWait records the wait of work that ended with pending items, delayed by how many
  * empty check-ins the agent has had in a row (see wait-backoff.ts), and logs the decision. With
  * the schedule spent it records nothing.
  */

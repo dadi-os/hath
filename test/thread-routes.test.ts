@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
-import { agentLogs, messages, runs } from "../src/db/schema.js";
+import { agentLogs, messages } from "../src/db/schema.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { TOOL_RESULT_MAX_CHARS } from "../src/serialize.js";
 import { encodeCursor } from "../src/timeline.js";
@@ -46,10 +46,10 @@ async function message(args: { from: string | null; to: string | null; content: 
   return row!;
 }
 
-/** A stretch of work that stopped on an error at `end`: the thread's failure entry. */
-async function failedRun(agentId: string, start: number, end: number) {
+/** A pass that stopped on an error at `end`: the thread's failure entry. */
+async function failure(agentId: string, end: number) {
   const id = randomUUID();
-  await handle.db.insert(runs).values({ id, agentId, startedAt: at(start), endedAt: at(end), error: "run failed: dwar exploded" });
+  await handle.db.insert(agentLogs).values({ id, agentId, event: "pass_failed", createdAt: at(end), payload: { error: "dwar exploded" } });
   return id;
 }
 
@@ -210,11 +210,11 @@ test("a failure is an entry, and a block whose newest entry is one reads failed"
   const agentId = await insertAgent(handle.db, { id: "thread-failer", systemPrompt: "fails" });
   const first = await message({ from: null, to: agentId, content: "try", seconds: 0 });
   await turn(agentId, 10, [{ id: "a", name: "read_file" }]);
-  await failedRun(agentId, 1, 20);
+  await failure(agentId, 20);
   const second = await message({ from: null, to: agentId, content: "again", seconds: 100 });
-  await failedRun(agentId, 101, 105);
+  await failure(agentId, 105);
   const third = await message({ from: null, to: agentId, content: "once more", seconds: 200 });
-  await failedRun(agentId, 201, 205);
+  await failure(agentId, 205);
   await turn(agentId, 210, [{ id: "b", name: "read_file" }]);
   const app = await appWith();
   try {

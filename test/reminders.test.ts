@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
-import { messages, reminders, runs } from "../src/db/schema.js";
+import { agents, messages, reminders } from "../src/db/schema.js";
 import { executeTool } from "../src/runtime/tools.js";
 import type { DwarChatRequest } from "../src/types/domain.js";
 import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, testConfig } from "./helpers.js";
@@ -46,9 +46,8 @@ test("a due cadence starts its agent with the note as a reminder message carryin
   assert.ok(after1!.nextRunAt.getTime() > Date.now());
   const [fired] = await handle.db.select().from(messages).where(eq(messages.toAgentId, agentId));
   assert.deepEqual([fired?.kind, fired?.fromAgentId, fired?.reminderTitle, fired?.content], ["reminder", agentId, "Morning due check", "Read D2L and record what is due."]);
-  const [run] = await handle.db.select().from(runs).where(eq(runs.agentId, agentId));
-  assert.equal(run?.openedByMessageId, fired?.id, "the firing opened the run");
-  assert.equal(fired?.runId, run?.id);
+  const [agent] = await handle.db.select({ handledSeq: agents.handledSeq }).from(agents).where(eq(agents.id, agentId));
+  assert.equal(agent?.handledSeq, fired?.seq, "the firing started work that handled it");
 
   const last = turnTexts(requests[0]!).at(-1)!;
   assert.match(last, /^\[Reminder "Morning due check" · [^\]]+\]\nRead D2L and record what is due\.$/);

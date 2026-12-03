@@ -27,7 +27,7 @@ function task(address: string, extra: Partial<HelperTask> = {}): HelperTask {
   };
 }
 
-const idle: PresenceFacts = { working: false, run: undefined, watch: undefined, tasks: [] };
+const idle: PresenceFacts = { working: false, work: undefined, watch: undefined, tasks: [] };
 
 test("every tool an agent holds has an activity sentence", () => {
   const missing = agentTools()
@@ -63,9 +63,9 @@ test("activity sentences come from the call's own arguments, one clipped line ea
 
 test("presence ranks working over waiting over idle, as both clients' sheets do", () => {
   const watch = { targets: ["finance-specialist"], since: new Date("2026-11-29T17:55:00.000Z") };
-  const run = { since: at, activity: "Reading piazza.com" };
+  const work = { since: at, activity: "Reading piazza.com" };
 
-  assert.deepEqual(presenceOf({ ...idle, working: true, run, watch }), {
+  assert.deepEqual(presenceOf({ ...idle, working: true, work, watch }), {
     state: "working",
     activity: "Reading piazza.com",
     waiting_on: [],
@@ -103,16 +103,16 @@ test("a wait on helpers names each by kind and the host of its page in front, as
   assert.equal(waitingActivity([]), null);
 });
 
-test("the tracker keeps a run's start and its step in flight until the run ends", () => {
+test("the tracker keeps the work's start and its step in flight until the work ends", () => {
   const tracker = new PresenceTracker();
-  assert.equal(tracker.setActivity("a", "Thinking"), false, "no run, nothing to record");
-  tracker.runStarted("a", at);
-  assert.deepEqual(tracker.run("a"), { since: at, activity: null });
+  assert.equal(tracker.setActivity("a", "Thinking"), false, "no work, nothing to record");
+  tracker.workStarted("a", at);
+  assert.deepEqual(tracker.work("a"), { since: at, activity: null });
   assert.equal(tracker.setActivity("a", "Thinking"), true);
   assert.equal(tracker.setActivity("a", "Thinking"), false, "unchanged");
   assert.equal(tracker.setActivity("a", "Reading piazza.com"), true);
-  tracker.runEnded("a");
-  assert.equal(tracker.run("a"), undefined);
+  tracker.workEnded("a");
+  assert.equal(tracker.work("a"), undefined);
 });
 
 const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

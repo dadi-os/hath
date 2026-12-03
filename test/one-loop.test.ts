@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { and, eq } from "drizzle-orm";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
-import { agentActivity, agentLogs, messages, reminders, runs } from "../src/db/schema.js";
+import { agentActivity, agentLogs, agents, messages, reminders } from "../src/db/schema.js";
 import { deliverAgentMessage, deliverUserMessage } from "../src/runtime/deliver.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
@@ -34,7 +34,7 @@ const call = (id: string, name: string, input: unknown) => ({ type: "tool_use" a
 
 /** Delivery that runs no agent, so a test sets the scene without a wake racing it. */
 function quiet(runtime: ReturnType<typeof harness>["runtime"]) {
-  return { ...runtime.deliver, enqueue: () => randomUUID(), preempt: () => {} };
+  return { ...runtime.deliver, enqueue: () => {}, preempt: () => {} };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -59,7 +59,7 @@ test("stopping an agent halts every working helper it steered, drops its watch, 
   try {
     const res = await app.inject({ method: "POST", url: `/agents/${agentId}/stop` });
     assert.equal(res.statusCode, 200, res.body);
-    assert.deepEqual(res.json(), { agent_id: agentId, ended_run: false, stopped_tasks: ["task/terminal/1"], halt_failed: [] });
+    assert.deepEqual(res.json(), { agent_id: agentId, was_working: false, stopped_tasks: ["task/terminal/1"], halt_failed: [] });
   } finally {
     await app.close();
   }
@@ -84,14 +84,14 @@ test("a stop drops the passes already queued for the agent, and something new st
   });
   await deliverUserMessage(runtime.deliver, agentId, "start");
   await until(() => dwar.agentCalls.length === 1);
-  await deliverAgentMessage(quiet(runtime), { fromAgentId: agentId, toAgentId: agentId, content: "queued", notice: "tool" });
-  runtime.enqueue(agentId, null);
+  const queued = await deliverAgentMessage(quiet(runtime), { fromAgentId: agentId, toAgentId: agentId, content: "queued", notice: "tool" });
+  runtime.enqueue(agentId, queued.seq);
   const stopped = await runtime.stop(agentId, "ankur");
-  assert.equal(stopped.ended_run, true);
+  assert.equal(stopped.was_working, true);
   await runtime.waitUntilIdle();
   assert.equal(dwar.agentCalls.length, 1, "nothing queued before the stop runs");
-  const [run] = await handle.db.select().from(runs).where(eq(runs.agentId, agentId));
-  assert.ok(run?.endedAt !== null);
+  const [agent] = await handle.db.select({ handledSeq: agents.handledSeq }).from(agents).where(eq(agents.id, agentId));
+  assert.equal(agent?.handledSeq, queued.seq, "what the stop dropped counts as handled, so a restart does not replay it");
 
   await deliverUserMessage(runtime.deliver, agentId, "go again");
   await runtime.waitUntilIdle();
@@ -149,13 +149,11 @@ test("a new run continues the one transcript: earlier steps replay settled, thin
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "continuing-agent", systemPrompt: "agent" });
   const { runtime, dwar } = harness();
-  const earlier = randomUUID();
   const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   await handle.db.insert(agentLogs).values([
     {
       id: randomUUID(),
       agentId,
-      runId: earlier,
       event: "response",
       payload: {
         provider: "anthropic",
@@ -171,7 +169,6 @@ test("a new run continues the one transcript: earlier steps replay settled, thin
     {
       id: randomUUID(),
       agentId,
-      runId: earlier,
       event: "tool_result",
       payload: { tool_use_id: "rc1", name: "recall_memory", content: "due tonight: CSE 300 quiz at 11:59 PM", is_error: false },
       createdAt: new Date(Date.now() - 59_000),
@@ -190,25 +187,25 @@ test("a new run continues the one transcript: earlier steps replay settled, thin
   assert.equal(sent.filter((message) => message.cache_breakpoint === true).length, 1, "one long-lived cache mark");
 });
 
-test("ingest_memory sends Ankur's messages of the caller's run as source_text, and none outside a run", async () => {
+test("ingest_memory sends Ankur's messages the caller's work has not yet handled as source_text, and none once they are handled", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "source-agent", systemPrompt: "agent" });
   const peerId = await insertAgent(handle.db, { id: "source-peer", systemPrompt: "peer" });
   const { runtime, yaad } = harness();
-  const runId = randomUUID();
-  const inRun = { ...quiet(runtime), enqueue: () => runId };
-  await deliverUserMessage(inRun, agentId, "HW3 is due Nov 11");
-  await deliverUserMessage(inRun, agentId, "I turned it in already");
-  await deliverAgentMessage(inRun, { fromAgentId: peerId, toAgentId: agentId, content: "not his words" });
+  const inWork = quiet(runtime);
+  await deliverUserMessage(inWork, agentId, "HW3 is due Nov 11");
+  const last = await deliverUserMessage(inWork, agentId, "I turned it in already");
+  await deliverAgentMessage(inWork, { fromAgentId: peerId, toAgentId: agentId, content: "not his words" });
 
-  await executeTool({ ...runtime.toolContext(agentId), runId }, call("i1", "ingest_memory", { text: "HW3 done." }));
+  await executeTool(runtime.toolContext(agentId), call("i1", "ingest_memory", { text: "HW3 done." }));
   assert.equal(yaad.ingestCalls[0]?.source_text, "HW3 is due Nov 11\n\nI turned it in already");
 
+  await handle.db.update(agents).set({ handledSeq: last.seq }).where(eq(agents.id, agentId));
   await executeTool(runtime.toolContext(agentId), call("i2", "ingest_memory", { text: "A plain fact." }));
   assert.equal("source_text" in yaad.ingestCalls[1]!, false);
 });
 
-test("two messages from Ankur at once join one run", async () => {
+test("two messages from Ankur at once join one stretch of work, which handles both", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "racing-agent", systemPrompt: "agent" });
   const { runtime } = harness();
@@ -216,7 +213,7 @@ test("two messages from Ankur at once join one run", async () => {
   await Promise.all([deliverUserMessage(runtime.deliver, agentId, "one"), deliverUserMessage(runtime.deliver, agentId, "two")]);
   await runtime.waitUntilIdle();
 
-  const stamped = await handle.db.select().from(messages).where(eq(messages.toAgentId, agentId));
-  assert.equal(new Set(stamped.map((row) => row.runId)).size, 1);
-  assert.equal((await handle.db.select().from(runs).where(eq(runs.agentId, agentId))).length, 1);
+  const sent = await handle.db.select().from(messages).where(eq(messages.toAgentId, agentId));
+  const [agent] = await handle.db.select({ handledSeq: agents.handledSeq }).from(agents).where(eq(agents.id, agentId));
+  assert.equal(agent?.handledSeq, Math.max(...sent.map((row) => row.seq)));
 });

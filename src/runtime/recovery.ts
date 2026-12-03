@@ -1,27 +1,28 @@
 /**
- * Boot recovery for runs a Hath restart cut short. Run state (locks, interrupts, windows) lives
- * in memory, so a deploy, reboot or crash ends every running run without a word; its row is
- * still open at boot. Each is closed with an error, then:
+ * Boot recovery for work a Hath restart cut short. Work state (locks, interrupts, windows) lives
+ * in memory, so a deploy, reboot or crash ends every agent's work without a word. What survives is
+ * `agents.handled_seq`: at boot, an agent with messages past it was working, or about to.
  *
- * A run that logged nothing (no model call had returned) is simply queued again, so the agent
- * reads what started it. Anything further along is never replayed: a click or submit may already
- * have happened, so the agent gets a notice from hath naming its last step, which wakes it to
- * check its log and carry on. That notice goes only when the run's last step falls inside
- * `[runtime].recovery_window_minutes` of boot: a run that died long before the restart is stale,
- * and reporting it would restart work nobody is waiting on.
+ * An agent that logged nothing since the first of those messages (no model call had returned) is
+ * simply queued again, so it reads what reached it. Anything further along is never replayed: a
+ * click or submit may already have happened, so its cut work gets a `pass_failed` row and the
+ * agent a notice from hath naming its last step, which wakes it to check its log and carry on.
+ * That notice goes only when the last step falls inside `[runtime].recovery_window_minutes` of
+ * boot: work that died long before the restart is stale, and reporting it would restart work
+ * nobody is waiting on.
  */
 
+import { randomUUID } from "node:crypto";
 import { formatISO } from "date-fns";
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agentLogs, agents } from "../db/schema.js";
-import { closeInterruptedRuns } from "../db/runs.js";
 import type { DwarResponseBlock } from "../types/domain.js";
 import type { DeliverDeps } from "./deliver.js";
 import type { RuntimeLog } from "./engine.js";
 import { rewake } from "./rewake.js";
 
-/** Why a run the restart cut short ended, as its row records it. */
+/** Why work the restart cut short ended, as its `pass_failed` row records it. */
 const RESTART_ERROR = "interrupted by a hath restart";
 
 /**
@@ -32,7 +33,7 @@ export async function lastStep(db: Db, agentId: string): Promise<string> {
   const [last] = await db
     .select({ event: agentLogs.event, payload: agentLogs.payload, createdAt: agentLogs.createdAt })
     .from(agentLogs)
-    .where(eq(agentLogs.agentId, agentId))
+    .where(and(eq(agentLogs.agentId, agentId), inArray(agentLogs.event, ["response", "tool_result"])))
     .orderBy(desc(agentLogs.createdAt))
     .limit(1);
   if (!last) {
@@ -51,37 +52,70 @@ export async function lastStep(db: Db, agentId: string): Promise<string> {
   return `You had started ${started.join(", ")} at ${at} and no result was recorded, so that may or may not have run.`;
 }
 
+/** An agent whose messages past `handled_seq` the restart left unhandled. */
+type Unhandled = {
+  agent_id: string;
+  active: boolean;
+  /** The newest unhandled message. */
+  last_seq: number;
+  /** The agent's newest log row since the first unhandled message, or null when it logged none. */
+  last_logged_at: Date | null;
+};
+
 /**
- * recoverInterruptedRuns runs once at boot, before anything else starts an agent: it closes the
- * runs the restart left open, queues again those that had not logged a step, and tells each
- * agent caught mid-run, recently, where it stopped.
+ * recoverInterruptedWork runs once at boot, before anything else starts an agent: it queues
+ * again the agents a restart caught before their first step, records the cut work of the others
+ * as failed, and tells each one caught recently where it stopped.
  */
-export async function recoverInterruptedRuns(deps: DeliverDeps & { log: RuntimeLog; recoveryWindowMinutes: number }): Promise<void> {
-  const closed = await closeInterruptedRuns(deps.db, RESTART_ERROR);
-  deps.log.info({ code: "runs_closed", runs: closed.length }, "closed the runs a restart left open");
-  if (closed.length === 0) {
-    return;
-  }
-  const rows = await deps.db.select({ id: agents.id, active: agents.active }).from(agents).where(inArray(agents.id, closed.map((run) => run.agent_id)));
-  const active = new Set(rows.filter((row) => row.active).map((row) => row.id));
+export async function recoverInterruptedWork(deps: DeliverDeps & { log: RuntimeLog; recoveryWindowMinutes: number }): Promise<void> {
+  const rows = await deps.db.execute<{ agent_id: string; active: boolean; last_seq: string | number; last_logged_at: string | Date | null }>(sql`
+    with unhandled as (
+      select a.id, a.active, max(m.seq) as last_seq, min(m.created_at) as first_at
+      from ${agents} a
+      join messages m on m.to_agent_id = a.id and m.seq > a.handled_seq
+      group by a.id, a.active
+    )
+    select u.id as agent_id, u.active, u.last_seq,
+      (select max(l.created_at) from agent_logs l
+        where l.agent_id = u.id and l.event in ('response', 'tool_result') and l.created_at >= u.first_at) as last_logged_at
+    from unhandled u
+  `);
+  const cut: Unhandled[] = rows.map((row) => ({
+    agent_id: row.agent_id,
+    active: row.active,
+    last_seq: Number(row.last_seq),
+    last_logged_at: row.last_logged_at === null ? null : new Date(row.last_logged_at),
+  }));
+  deps.log.info({ code: "work_unhandled", agents: cut.length }, "found the agents a restart left with unhandled messages");
   const cutoff = Date.now() - deps.recoveryWindowMinutes * 60_000;
-  for (const run of closed) {
-    if (!active.has(run.agent_id)) {
+  for (const agent of cut) {
+    if (agent.active && agent.last_logged_at === null) {
+      deps.log.info({ code: "work_resumed", agent_id: agent.agent_id }, "restart cut work before its first step; queueing it again");
+      deps.enqueue(agent.agent_id, agent.last_seq);
       continue;
     }
-    if (run.last_logged_at === null) {
-      deps.log.info({ code: "run_resumed", agent_id: run.agent_id, run_id: run.id }, "restart cut a run before its first step; queueing it again");
-      deps.enqueue(run.agent_id, run.opened_by_message_id);
+    await deps.db.update(agents).set({ handledSeq: sql`greatest(${agents.handledSeq}, ${agent.last_seq})` }).where(eq(agents.id, agent.agent_id));
+    if (agent.last_logged_at === null) {
       continue;
     }
-    if (run.last_logged_at.getTime() < cutoff) {
-      deps.log.info({ code: "run_stale", agent_id: run.agent_id, run_id: run.id, last_at: run.last_logged_at }, "restart found a run that stopped long before it; not reporting it");
+    await deps.db.insert(agentLogs).values({
+      id: randomUUID(),
+      agentId: agent.agent_id,
+      event: "pass_failed",
+      payload: { error: RESTART_ERROR },
+      createdAt: agent.last_logged_at,
+    });
+    if (!agent.active) {
       continue;
     }
-    deps.log.warn({ code: "run_interrupted", agent_id: run.agent_id, run_id: run.id }, "restart cut a run short");
-    await rewake(deps, run.agent_id, {
-      content: `Hath restarted during your run, so it stopped before finishing. ${await lastStep(deps.db, run.agent_id)} Check get_logs before redoing anything: a step may already have taken effect.`,
-      notice: "run_interrupted",
+    if (agent.last_logged_at.getTime() < cutoff) {
+      deps.log.info({ code: "work_stale", agent_id: agent.agent_id, last_at: agent.last_logged_at }, "restart found work that stopped long before it; not reporting it");
+      continue;
+    }
+    deps.log.warn({ code: "work_interrupted", agent_id: agent.agent_id }, "restart cut work short");
+    await rewake(deps, agent.agent_id, {
+      content: `Hath restarted while you were working, so you stopped before finishing. ${await lastStep(deps.db, agent.agent_id)} Check get_logs before redoing anything: a step may already have taken effect.`,
+      notice: "work_interrupted",
     });
   }
 }

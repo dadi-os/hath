@@ -37,6 +37,12 @@ export const agents = pgTable(
     active: boolean("active").notNull().default(true),
     /** Wait timeouts in a row that found nothing new; anything that reaches the agent resets it (see runtime/wait-backoff.ts). */
     emptyWaitChecks: integer("empty_wait_checks").notNull().default(0),
+    /**
+     * The newest message to the agent that a finished stretch of its work covered (read or, after a
+     * stop, dropped); messages past it reached it during the work in progress or were cut by a
+     * restart (see runtime/recovery.ts).
+     */
+    handledSeq: bigint("handled_seq", { mode: "number" }).notNull().default(0),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
   },
@@ -57,19 +63,16 @@ export const agentLogs = pgTable(
     agentId: text("agent_id").references(() => agents.id, { onDelete: "cascade" }),
     event: text("event").notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
-    /** The run this row belongs to (see `runs`); null for the router and for rows from before runs were stamped. */
-    runId: uuid("run_id"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (table) => [
     index("agent_logs_agent_id_created_at_idx").on(table.agentId, table.createdAt),
-    index("agent_logs_run_id_idx").on(table.runId),
     index("agent_logs_tool_use_id_idx")
       .on(sql`(${table.payload}->>'tool_use_id')`)
       .where(sql`${table.event} = 'tool_result'`),
     check(
       "agent_logs_event_check",
-      sql`${table.event} IN ('response', 'tool_result')`,
+      sql`${table.event} IN ('response', 'tool_result', 'pass_failed')`,
     ),
   ],
 );
@@ -88,50 +91,23 @@ export const messages = pgTable(
     content: text("content").notNull(),
     /**
      * message: someone wrote it. notice: hath's own word to an agent (a helper's report, a wait
-     * that timed out, an async result, a failed run, a restart), never chat. reminder: one of the
+     * that timed out, an async result, failed work, a restart), never chat. reminder: one of the
      * agent's reminders fired (from and to the agent). utterance: what Ankur said to the router
      * (from and to null), which is no one's message.
      */
     kind: text("kind").$type<MessageKind>().notNull().default("message"),
     /** The title of the reminder that fired, on a `reminder` message that had one; null on every other. */
     reminderTitle: text("reminder_title"),
-    /**
-     * The run of the recipient this message opened or joined (see `runs`); on a message to Ankur,
-     * the sending agent's run. Null when it belongs to no run.
-     */
-    runId: uuid("run_id"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("messages_seq_idx").on(table.seq),
     check("messages_kind_check", sql`${table.kind} IN ('message', 'notice', 'reminder', 'utterance')`),
     check("messages_reminder_title_check", sql`${table.reminderTitle} IS NULL OR ${table.kind} = 'reminder'`),
-    index("messages_run_id_idx").on(table.runId),
     index("messages_to_agent_id_seq_idx").on(table.toAgentId, table.seq),
     index("messages_from_agent_id_seq_idx").on(table.fromAgentId, table.seq),
     index("messages_created_at_idx").on(table.createdAt),
   ],
-);
-
-/**
- * A run: one stretch of an agent's work, from the arrival that started it until the agent went
- * idle (see runtime/engine.ts). Written when the run starts, `ended_at` set when it ends, `error`
- * set when it failed or a restart cut it. `opened_by_message_id` is a soft reference to the
- * `messages` row that started it; null for a run started by hand or by boot recovery.
- */
-export const runs = pgTable(
-  "runs",
-  {
-    id: uuid("id").primaryKey(),
-    agentId: text("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "cascade" }),
-    openedByMessageId: uuid("opened_by_message_id"),
-    startedAt: timestamptz("started_at").notNull().defaultNow(),
-    endedAt: timestamptz("ended_at"),
-    error: text("error"),
-  },
-  (table) => [index("runs_agent_id_started_at_idx").on(table.agentId, table.startedAt.desc(), table.id)],
 );
 
 /**
@@ -269,4 +245,3 @@ export type MessageRow = typeof messages.$inferSelect;
 export type ReminderRow = typeof reminders.$inferSelect;
 export type ActivityRow = typeof agentActivity.$inferSelect;
 export type WatchRow = typeof watches.$inferSelect;
-export type RunRow = typeof runs.$inferSelect;

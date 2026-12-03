@@ -56,7 +56,7 @@ test("fit never sends more than limit - margin, over transcripts of every mix, a
   const random = () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
   for (let trial = 0; trial < 40; trial += 1) {
     const window = fresh();
-    window.beginRun(`run-${trial}`);
+    window.beginWork(`run-${trial}`);
     for (let i = 0; i < 80; i += 1) {
       if (random() < 0.4) {
         window.pushMessages([`[From: Ankur · now]\n${"m".repeat(Math.floor(random() * 3_000))}`], i);
@@ -65,7 +65,7 @@ test("fit never sends more than limit - margin, over transcripts of every mix, a
       }
       if (random() < 0.1) {
         window.settle();
-        window.beginRun(`run-${trial}-${i}`);
+        window.beginWork(`run-${trial}-${i}`);
       }
       const view = window.fit(fixed, later(i));
       assert.ok(total(window) <= ceiling, `trial ${trial} step ${i}: ${total(window)} over ${ceiling}`);
@@ -78,7 +78,7 @@ test("fit never sends more than limit - margin, over transcripts of every mix, a
 test("a warm trim drops down to limit - margin - trim in one jump; a cold one only as far as it must", () => {
   for (const [gap, cold] of [[1, false], [60, true]] as const) {
     const window = fresh();
-    window.beginRun("run");
+    window.beginWork("run");
     window.fit(fixed, now);
     while (total(window) <= ceiling) {
       window.pushMessages(["m".repeat(2_300)], 0);
@@ -95,7 +95,7 @@ test("a warm trim drops down to limit - margin - trim in one jump; a cold one on
 
 test("a trimmed view opens with the trimmed note, which lists this run's steps that left it", () => {
   const window = fresh();
-  window.beginRun("run");
+  window.beginWork("run");
   step(window, 18_000, { name: "steer_browser", input: { message: "open D2L and read HW3 due date" } });
   for (let i = 0; i < 6; i += 1) {
     step(window, 9_000);
@@ -109,7 +109,7 @@ test("a trimmed view opens with the trimmed note, which lists this run's steps t
 
 test("a single result too large for the prompt shows as its receipt, and the call stays", () => {
   const window = fresh();
-  window.beginRun("run");
+  window.beginWork("run");
   window.pushMessages(["[From: Ankur · now]\nread the whole site"], 1);
   const id = step(window, 80_000);
   const view = window.fit(fixed, now);
@@ -125,7 +125,7 @@ test("the cache mark sits on the last entry before the run's first step, or on t
   window.pushMessages(["one", "two"], 2);
   let view = window.fit(fixed, now);
   assert.deepEqual(view.map((m) => m.cache_breakpoint === true), [false, true]);
-  window.beginRun("run");
+  window.beginWork("run");
   step(window, 10);
   step(window, 10);
   view = window.fit(fixed, now);
@@ -134,7 +134,7 @@ test("the cache mark sits on the last entry before the run's first step, or on t
 
 test("settle drops thinking, text-only steps and large results, and leaves the agent yielded", () => {
   const window = fresh();
-  window.beginRun("run");
+  window.beginWork("run");
   step(window, 10, { thinking: "private" });
   step(window, SETTLED_RESULT_MAX_CHARS + 10);
   window.pushStep({ role: "assistant", content: [{ type: "text", text: "said to no one" }] }, { note: "[continue] …" }, 5);

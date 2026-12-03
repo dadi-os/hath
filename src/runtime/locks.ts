@@ -13,10 +13,10 @@ type LockState = {
 };
 
 /**
- * One single-flight lock per agent: its run, or the router's.
+ * One single-flight lock per agent: its passes, or the router's requests.
  * Waiters queue in memory. This assumes a single Hath process.
  */
-export class RunLocks {
+export class AgentLocks {
   private readonly states = new Map<string, LockState>();
 
   /** Held or queued. */
@@ -25,16 +25,16 @@ export class RunLocks {
     return Boolean(state && (state.held || state.waiters.length > 0));
   }
 
-  /** Currently held by a run. A waiter with no holder is not running. */
+  /** Currently held by a pass. A waiter with no holder is not running. */
   isHeld(agentId: string): boolean {
     const state = this.states.get(agentId);
     return Boolean(state?.held);
   }
 
   /**
-   * acquire resolves with a release once the agent's run is free. A waiter with a
-   * `timeoutMs` fails with `503 run_busy` when it has not been granted in time;
-   * a null timeout waits its turn however long the runs ahead of it take.
+   * acquire resolves with a release once the agent's lock is free. A waiter with a
+   * `timeoutMs` fails with `503 busy` when it has not been granted in time;
+   * a null timeout waits its turn however long the holders ahead of it take.
    */
   acquire(agentId: string, timeoutMs: number | null): Promise<() => void> {
     let state = this.states.get(agentId);
@@ -73,8 +73,8 @@ export class RunLocks {
           reject(
             new HathError(
               503,
-              "run_busy",
-              `run queue timed out for ${agentId}`,
+              "busy",
+              `the queue for ${agentId} timed out`,
             ),
           );
         }, timeoutMs),

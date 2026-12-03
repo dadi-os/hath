@@ -14,7 +14,7 @@ import { loadPrompt } from "../prompts.js";
 const ROUTER_IDENTITY =
   "You are the router: Ankur's translator into the org, not an agent. You share his identity (null), so every message you send arrives as his, and root agents are your direct children.";
 
-/** What every call of a run is fitted around: its system and tools (see window.ts Fixed). */
+/** What every call of the agent's work is fitted around: its system and tools (see window.ts Fixed). */
 export type AssembledContext = Pick<DwarChatRequest, "system" | "tools">;
 
 /**
@@ -70,7 +70,7 @@ export async function assembleContext(opts: { db: Db; agentId: string; serviceRo
 
 /**
  * The router's system and tools. The router is ephemeral: it sees its system and one utterance
- * (see routerUtterance), never an earlier run, a message sent as Ankur, or a reply to him. The
+ * (see routerUtterance), never an earlier request, a message sent as Ankur, or a reply to him. The
  * org's current state reaches it only through the system and its tools.
  */
 export async function assembleRouterContext(opts: { db: Db; serviceRoot: string }): Promise<AssembledContext> {

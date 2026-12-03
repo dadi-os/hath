@@ -1,5 +1,5 @@
 /**
- * The agent's loop: one pass of a run over the agent's window. Each step folds in what arrived
+ * The agent's loop: one pass of the agent's work over the agent's window. Each step folds in what arrived
  * since the last one, makes one model call and runs the tools it asked for.
  */
 
@@ -15,7 +15,7 @@ import { callModel, prepareStep, runStep, stepRequest, type StepDeps } from "./s
 /** What the loop needs beside the step deps. */
 export type AgentLoopDeps = StepDeps & {
   interrupts: Interrupts;
-  /** Runs once, before the run's first model call: the agent is awake, so whatever it waited on no longer holds. */
+  /** Runs once, before the work's first model call: the agent is awake, so whatever it waited on no longer holds. */
   woke: () => Promise<void>;
   /** Records that the agent waits on its pending items, when it has any and its empty check-ins are not spent (see watches.ts armImplicitWait). */
   watchPending: () => Promise<void>;
@@ -26,7 +26,7 @@ export type AgentLoopDeps = StepDeps & {
 /**
  * runAgentLoop runs the agent over its window until it yields. Messages that arrive between
  * steps join the next one; one from Ankur also cancels the model call in flight, and the step
- * runs again with it in view. A stop ends the run: no further tool call runs and the model call
+ * runs again with it in view. A stop ends the work: no further tool call runs and the model call
  * in flight is cancelled. A pass that finds nothing new since the agent last yielded ends without
  * a model call, as when a helper's report queues a pass behind one that already read it. A pass
  * that ends with asks or helpers pending records what it waits on first, so their answer wakes
@@ -100,9 +100,9 @@ async function callUnlessPreempted(
 }
 
 /**
- * endsOnItsOwn is true when a turn ends the run without a model call to yield: it has a
+ * endsOnItsOwn is true when a turn ends the pass without a model call to yield: it has a
  * send_message or a steer, no call in it failed, and every call in it was one of those or a save
- * that records what the message reports (SAVES). A store alone does not end the run: the agent
+ * that records what the message reports (SAVES). A store alone does not end the pass: the agent
  * reads what it stored before it replies. The pass is marked yielded.
  */
 async function endsOnItsOwn(deps: AgentLoopDeps, outcomes: { call: DwarToolUseBlock; result: ToolExecResult }[]): Promise<boolean> {
@@ -115,7 +115,7 @@ async function endsOnItsOwn(deps: AgentLoopDeps, outcomes: { call: DwarToolUseBl
   return true;
 }
 
-/** The tools a turn may call beside its send_message and still end the run: they record what the message reports. */
+/** The tools a turn may call beside its send_message and still end the pass: they record what the message reports. */
 const SAVES = new Set<string>([INGEST_MEMORY, writeFile.name, editFile.name, setReminder.name, cancelReminder.name, stopTask.name]);
 
 /** The tools that start or steer a helper task, whose result wakes the agent for its next step. */

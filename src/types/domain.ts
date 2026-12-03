@@ -2,9 +2,10 @@ import type { AgentIcon } from "../agent-icon.js";
 /**
  * response: one model call's full output, blocks in provider order (thinking,
  * text, tool_use), logged before its tools run. tool_result: one tool's outcome,
- * with the tool name and audit fields. Messages live in `messages`, not the log.
+ * with the tool name and audit fields. pass_failed: the agent's work stopped on an error (a failed
+ * model call, or a restart that cut it), with `error`. Messages live in `messages`, not the log.
  */
-export type LogEvent = "response" | "tool_result";
+export type LogEvent = "response" | "tool_result" | "pass_failed";
 
 /** One browser or terminal task in Nas that an agent owns or last steered. */
 export type AgentSession = {
@@ -28,13 +29,13 @@ export type AgentSessions = {
  * clients show the same thing without re-deriving it from `running`, `sessions` and the thread.
  */
 export type AgentPresence = {
-  /** working (it has a run in progress), waiting (its last run ended with asks or helper tasks pending: it has a watch), else idle. */
+  /** working (it has work in progress), waiting (its last work ended with asks or helper tasks pending: it has a watch), else idle. */
   state: "working" | "waiting" | "idle";
   /** One short sentence from the step in flight or what it waits on; null when idle or nothing is known. */
   activity: string | null;
   /** What it waits on, in the watch's order; empty unless waiting. */
   waiting_on: PresenceTarget[];
-  /** When it entered `state`: the run's start, or when its last run ended waiting; null when idle. */
+  /** When it entered `state`: when its work began, or when its last work ended waiting; null when idle. */
   since: string | null;
 };
 
@@ -86,11 +87,11 @@ export type RoutedMessage = {
   created_at: string;
 };
 
-/** One router run in flight, from the moment `POST /router` accepts it until it finishes or fails; `GET /router` lists these. */
-export type RouterRun = {
+/** One router request in flight, from the moment `POST /router` accepts it until it finishes or fails; `GET /router` lists these. */
+export type RouterRequest = {
   /** The id its `router_started`, `router_finished` and `router_failed` events carry. */
-  run_id: string;
-  /** ISO time the run started. */
+  request_id: string;
+  /** ISO time the request was accepted. */
   at: string;
 };
 

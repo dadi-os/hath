@@ -141,10 +141,10 @@ export function waitingActivity(targets: PresenceTarget[]): string | null {
 
 /** What {@link presenceOf} reads: the live facts about one agent. */
 export type PresenceFacts = {
-  /** Whether it has a run in progress (`running.working`). */
+  /** Whether it has work in progress (`running.working`). */
   working: boolean;
-  /** What the tracker knows of its run in flight. */
-  run: RunPresence | undefined;
+  /** What the tracker knows of its work in progress. */
+  work: WorkPresence | undefined;
   /** Its watch row, when it has one. */
   watch: { targets: string[]; since: Date } | undefined;
   /** Nas's tasks now; only the ones the watch names are read. */
@@ -154,7 +154,7 @@ export type PresenceFacts = {
 /** presenceOf is an agent's presence from its facts (see the module doc for the rules). */
 export function presenceOf(facts: PresenceFacts): AgentPresence {
   if (facts.working) {
-    return { state: "working", activity: facts.run?.activity ?? null, waiting_on: [], since: facts.run?.since.toISOString() ?? null };
+    return { state: "working", activity: facts.work?.activity ?? null, waiting_on: [], since: facts.work?.since.toISOString() ?? null };
   }
   if (facts.watch !== undefined) {
     const waiting = waitTargets(facts.watch.targets, facts.tasks);
@@ -163,38 +163,38 @@ export function presenceOf(facts: PresenceFacts): AgentPresence {
   return { state: "idle", activity: null, waiting_on: [], since: null };
 }
 
-/** What the tracker holds of one agent's run in flight. */
-export type RunPresence = { since: Date; activity: string | null };
+/** What the tracker holds of one agent's work in progress. */
+export type WorkPresence = { since: Date; activity: string | null };
 
 /**
- * PresenceTracker holds, in memory, each running agent's step in flight: when its run started
- * and the activity of what it does now. It dies with the process, as the runs do.
+ * PresenceTracker holds, in memory, each working agent's step in flight: when its work began
+ * and the activity of what it does now. It dies with the process, as the work does.
  */
 export class PresenceTracker {
-  private readonly runs = new Map<string, RunPresence>();
+  private readonly works = new Map<string, WorkPresence>();
 
-  /** runStarted records that `agentId`'s run started, with nothing in flight yet. */
-  runStarted(agentId: string, at = new Date()): void {
-    this.runs.set(agentId, { since: at, activity: null });
+  /** workStarted records that `agentId`'s work began, with nothing in flight yet. */
+  workStarted(agentId: string, at = new Date()): void {
+    this.works.set(agentId, { since: at, activity: null });
   }
 
-  /** runEnded forgets the agent's run. */
-  runEnded(agentId: string): void {
-    this.runs.delete(agentId);
+  /** workEnded forgets the agent's work. */
+  workEnded(agentId: string): void {
+    this.works.delete(agentId);
   }
 
-  /** setActivity records what the run does now; false when it has no run or nothing changed. */
+  /** setActivity records what the work does now; false when it has none or nothing changed. */
   setActivity(agentId: string, activity: string | null): boolean {
-    const run = this.runs.get(agentId);
-    if (run === undefined || run.activity === activity) {
+    const current = this.works.get(agentId);
+    if (current === undefined || current.activity === activity) {
       return false;
     }
-    run.activity = activity;
+    current.activity = activity;
     return true;
   }
 
-  /** run is what is known of the agent's run in flight. */
-  run(agentId: string): RunPresence | undefined {
-    return this.runs.get(agentId);
+  /** work is what is known of the agent's work in progress. */
+  work(agentId: string): WorkPresence | undefined {
+    return this.works.get(agentId);
   }
 }

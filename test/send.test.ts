@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { and, eq } from "drizzle-orm";
 import { migrate } from "../src/db/migrate.js";
-import { agentActivity, messages, runs } from "../src/db/schema.js";
+import { agentActivity, agents, messages } from "../src/db/schema.js";
 import { deliverUserMessage } from "../src/runtime/deliver.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
@@ -68,7 +68,7 @@ test("an address that cannot be delivered to is an error: itself, a retired agen
   await runtime.waitUntilIdle();
 });
 
-test("a message to an agent opens a run of the recipient and is stamped with it", async () => {
+test("a message to an agent starts the recipient's work, which handles it", async () => {
   const { runtime, agentId, ctx } = await messaged("ask-agent");
   const peerId = await insertAgent(handle.db, { id: "ask-peer", systemPrompt: "peer" });
   const result = await executeTool(ctx, send("send_message", { to: peerId, content: "Working on it. Due Mon Nov 11, what is open?" }));
@@ -76,7 +76,6 @@ test("a message to an agent opens a run of the recipient and is stamped with it"
   await runtime.waitUntilIdle();
   const [row] = await handle.db.select().from(messages).where(and(eq(messages.fromAgentId, agentId), eq(messages.toAgentId, peerId)));
   assert.equal(row?.content, "Working on it. Due Mon Nov 11, what is open?", "a message is delivered as written");
-  const [peerRun] = await handle.db.select().from(runs).where(eq(runs.agentId, peerId));
-  assert.equal(row?.runId, peerRun?.id);
-  assert.equal(peerRun?.openedByMessageId, row?.id);
+  const [peer] = await handle.db.select({ handledSeq: agents.handledSeq }).from(agents).where(eq(agents.id, peerId));
+  assert.equal(peer?.handledSeq, row?.seq);
 });

@@ -17,7 +17,7 @@ import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
-import { agentLogs, agents, messages, reminders, runs, watches } from "../src/db/schema.js";
+import { agentLogs, agents, messages, reminders, watches } from "../src/db/schema.js";
 import { writeAgentLog } from "../src/db/logs.js";
 import {
   endTurn,
@@ -1473,9 +1473,7 @@ test("an agent that fails sends Ankur nothing, and the run's rows share its id",
   assert.deepEqual(sent, [], sent.map((row) => row.content).join(" | "));
 
   const logs = await handle.db.select().from(agentLogs).where(eq(agentLogs.agentId, childId));
-  const runIds = new Set(logs.map((log) => log.runId));
-  assert.equal(runIds.size, 1);
-  assert.notEqual([...runIds][0], null);
+  assert.ok(logs.length > 0);
 });
 
 test("the same failure on every run is reported once to a waiting agent until a run finishes cleanly", async () => {
@@ -1600,20 +1598,16 @@ test("a run gets a row when it starts, ended_at when its passes finish, and the 
       seen.push(`${event.type}:${event.agent_id}`);
     }
   });
-  const okRun = runtime.enqueue(okId, null);
+  runtime.enqueue(okId, null);
   await runtime.waitUntilIdle();
   failing = true;
-  const failRun = runtime.enqueue(failId, null);
+  runtime.enqueue(failId, null);
   await runtime.waitUntilIdle();
 
-  const [okRow] = await handle.db.select().from(runs).where(eq(runs.id, okRun));
-  assert.equal(okRow?.agentId, okId);
-  assert.equal(okRow?.openedByMessageId, null);
-  assert.ok(okRow?.endedAt);
-  assert.equal(okRow?.error, null);
-  const [failRow] = await handle.db.select().from(runs).where(eq(runs.id, failRun));
-  assert.ok(failRow?.endedAt);
-  assert.match(failRow?.error ?? "", /^run failed: dwar exploded/);
+  const failures = await handle.db.select().from(agentLogs).where(eq(agentLogs.event, "pass_failed"));
+  assert.deepEqual(failures.map((row) => row.agentId), [failId], "a failed pass is logged as pass_failed; a clean one logs none");
+  assert.match(String(failures[0]?.payload.error), /^dwar exploded/);
+  assert.equal(runtime.working(okId) || runtime.working(failId), false);
   assert.deepEqual(
     seen.sort(),
     [`work_changed:${failId}`, `work_changed:${okId}`].sort(),

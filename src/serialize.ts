@@ -16,7 +16,7 @@ import type {
 import { HathError } from "./errors.js";
 
 function parseLogEvent(value: string): LogEvent {
-  if (value === "response" || value === "tool_result") {
+  if (value === "response" || value === "tool_result" || value === "pass_failed") {
     return value;
   }
   throw new HathError(500, "internal_error", `invalid log event in database: ${value}`);

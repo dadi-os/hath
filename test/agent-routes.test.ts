@@ -45,7 +45,7 @@ test("GET /agents/:id/logs/:log_id returns the raw row, and 404 log_not_found fo
     assert.equal(found.statusCode, 200, found.body);
     const { log } = found.json() as { log: { id: string; event: string; payload: { content: string } } };
     assert.deepEqual([log.id, log.event, log.payload.content], [row!.id, "tool_result", "whole"]);
-    assert.equal("run_id" in log, false, "runs are Hath's own bookkeeping");
+    assert.equal("run_id" in log, false, "log rows carry no run");
     const missing = await app.inject({ method: "GET", url: `/agents/${other}/logs/${row!.id}` });
     assert.equal(missing.statusCode, 404);
     assert.equal((missing.json() as { error: { type: string } }).error.type, "log_not_found");

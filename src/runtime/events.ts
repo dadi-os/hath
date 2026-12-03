@@ -1,6 +1,6 @@
 /**
  * In-process pub/sub for runtime events (messages, work, agent changes).
- * A listener that throws is logged and skipped, so a broken subscriber cannot take down a run.
+ * A listener that throws is logged and skipped, so a broken subscriber cannot take down an agent's work.
  */
 
 import type { AgentIcon } from "../agent-icon.js";
@@ -43,10 +43,10 @@ export type RuntimeEvent =
     }
   /** An agent's work changed (see work-feed.ts): clients refetch the thread's newest page. */
   | { type: "work_changed"; agent_id: string; at: string }
-  /** A router run began; `run_id` ties it to its `router_finished` or `router_failed`, and runs can overlap. */
-  | { type: "router_started"; run_id: string; at: string }
-  | { type: "router_finished"; run_id: string; at: string }
-  | { type: "router_failed"; run_id: string; message: string; at: string }
+  /** A router request began; `request_id` ties it to its `router_finished` or `router_failed`. */
+  | { type: "router_started"; request_id: string; at: string }
+  | { type: "router_finished"; request_id: string; at: string }
+  | { type: "router_failed"; request_id: string; message: string; at: string }
   /** A scheduled message was created, edited, cancelled, delivered or advanced; the event names no schedule, so clients refetch the lists they show. */
   | { type: "schedules_changed"; at: string }
   /** The browsers or terminals an agent is remembered to use changed, so `sessions` on GET /agents is out of date. */

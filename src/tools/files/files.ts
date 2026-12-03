@@ -99,8 +99,8 @@ async function readSource(ctx: ToolContext, input: z.infer<typeof readInput>): P
 
 /**
  * imageResult is an image read: the model gets a line naming the file and the image itself,
- * while the stored result is a receipt without the bytes. The window shows only a run's newest
- * images and none once the run ends (see runtime/window.ts).
+ * while the stored result is a receipt without the bytes. The window shows only the work's newest
+ * images and none once the work ends (see runtime/window.ts).
  */
 function imageResult(path: string, mediaType: DwarImageMediaType, data: string, size: number): ToolExecResult {
   const kb = `${Math.max(1, Math.round(size / 1000))} KB`;

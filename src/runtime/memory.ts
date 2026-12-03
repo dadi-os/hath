@@ -3,9 +3,9 @@
  * `ingest_memory` writes it stamped with the calling agent.
  */
 
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { messages } from "../db/schema.js";
+import { agents, messages } from "../db/schema.js";
 import { yaadToolCall } from "../tools/yaad/call.js";
 import { failWithoutAgentIdentity, type ToolContext, type ToolExecResult } from "../tools/shared.js";
 import type { DwarTool, DwarToolUseBlock } from "../types/domain.js";
@@ -131,7 +131,7 @@ export async function runIngestMemory(ctx: ToolContext, raw: unknown): Promise<T
     return failWithoutAgentIdentity();
   }
   const input = ingestMemoryInput.parse(raw);
-  const sourceText = await ankurRunText(ctx);
+  const sourceText = await ankurWorkText(ctx);
   return yaadToolCall(
     () =>
       ctx.yaad.ingest({
@@ -150,18 +150,20 @@ export async function runIngestMemory(ctx: ToolContext, raw: unknown): Promise<T
 }
 
 /**
- * ankurRunText is Ankur's own words in the caller's run: every message from him that opened or
- * joined it, in order, joined by blank lines; null when it has none (a run a reminder or an agent
- * started). Yaad stores a task that closed before the text only when his words state the day.
+ * ankurWorkText is Ankur's own words in the caller's work in progress: every message from him that
+ * it has not yet handled (past `agents.handled_seq`, so the ones that started or joined this work),
+ * in order, joined by blank lines; null when there is none (work a reminder or an agent started).
+ * Yaad stores a task that closed before the text only when his words state the day.
  */
-async function ankurRunText(ctx: ToolContext): Promise<string | null> {
-  if (ctx.runId === null || ctx.callerId === null) {
+async function ankurWorkText(ctx: ToolContext): Promise<string | null> {
+  if (ctx.callerId === null) {
     return null;
   }
   const rows = await ctx.db
     .select({ content: messages.content })
     .from(messages)
-    .where(and(eq(messages.runId, ctx.runId), eq(messages.toAgentId, ctx.callerId), isNull(messages.fromAgentId), eq(messages.kind, "message")))
+    .innerJoin(agents, eq(agents.id, messages.toAgentId))
+    .where(and(eq(messages.toAgentId, ctx.callerId), isNull(messages.fromAgentId), eq(messages.kind, "message"), gt(messages.seq, agents.handledSeq)))
     .orderBy(asc(messages.seq));
   return rows.length === 0 ? null : rows.map((row) => row.content).join("\n\n");
 }

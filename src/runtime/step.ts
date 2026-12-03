@@ -1,4 +1,4 @@
-/** One step of a run: fold in what arrived, call the model on the fitted window, run its tools, record the turn whole. */
+/** One step of an agent's work: fold in what arrived, call the model on the fitted window, run its tools, record the turn whole. */
 
 import { HathError } from "../errors.js";
 import type {
@@ -16,7 +16,7 @@ import { CAPPED_TURN, CAPPED_TURNS_MAX, CONTINUE_TURN, type ContextWindow } from
 
 const TERMINATED = "stopped";
 
-/** What a run needs to take steps against the agent's window. */
+/** What a pass needs to take steps against the agent's window. */
 export type StepDeps = {
   agentId: string;
   window: ContextWindow;
@@ -61,7 +61,7 @@ const EMPTY_TURN_RETRIES = 1;
 /**
  * callModel makes the model call and logs the response, asking once more when the
  * model returned an empty turn (no thinking, text or call), which Gemini did now and
- * then: three runs failed that way between 2026-10-14 and 2026-10-16. Null when `signal`
+ * then: three passes failed that way between 2026-10-14 and 2026-10-16. Null when `signal`
  * aborted while the call was out: the response is dropped unlogged.
  */
 export async function callModel(
@@ -84,8 +84,8 @@ export async function callModel(
 /**
  * runStep records one model turn and its tool results in the window, with what the call
  * measured (see ContextWindow.measure). A turn with no tool call is followed by a continue note,
- * so the agent keeps going; only yield (or a stop) ends it. An empty turn fails the run. Returns
- * true when the run should exit.
+ * so the agent keeps going; only yield (or a stop) ends it. An empty turn fails the pass. Returns
+ * true when the pass should exit.
  */
 export async function runStep(
   deps: StepDeps,

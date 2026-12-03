@@ -1,10 +1,12 @@
 /**
- * Agent runtime: runs, run locks, interrupts, each agent's rolling window, and the agent's loop.
- * A run is one stretch of an agent's work: it starts when something reaches an agent that has none
- * in progress and ends when every pass queued in it has finished. Enqueueing always queues a pass;
- * the run lock serializes passes so a second message is not dropped while the agent is busy. A
+ * Agent runtime: each agent's work, its lock, interrupts, its rolling window, and the agent's loop.
+ * An agent's work starts when something reaches it while it has none in progress and ends when
+ * every pass queued in it has finished; it lives in memory only. Enqueueing always queues a pass;
+ * the agent's lock serializes passes so a second message is not dropped while the agent is busy. A
  * pass that finds nothing new since the agent last yielded ends without a model call, because a
- * request whose history ends on an assistant turn is rejected by chat providers.
+ * request whose history ends on an assistant turn is rejected by chat providers. When work ends,
+ * `agents.handled_seq` moves to the newest message it was queued for; a pass that fails writes a
+ * `pass_failed` log row.
  */
 
 import { randomUUID } from "node:crypto";
@@ -13,7 +15,6 @@ import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { writeAgentLog } from "../db/logs.js";
 import { insertUtterance } from "../db/messages.js";
-import { endRun, insertRun } from "../db/runs.js";
 import { agents, watches } from "../db/schema.js";
 import type { DwarClient } from "../dwar/client.js";
 import type { GharClient } from "../ghar/client.js";
@@ -24,7 +25,7 @@ import { arrivalsSince, assembleContext, assembleRouterContext, loadWindow, rout
 import { deliverAgentMessage, type DeliverDeps } from "./deliver.js";
 import { EventBus } from "./events.js";
 import { DeviceGateway } from "./devices.js";
-import { RunLocks } from "./locks.js";
+import { AgentLocks } from "./locks.js";
 import { runAgentLoop } from "./loop.js";
 import { Interrupts } from "./interrupts.js";
 import { stopAgent, type StopResult } from "./stop.js";
@@ -54,7 +55,7 @@ export type RuntimeLog = {
 };
 
 export type Runtime = {
-  locks: RunLocks;
+  locks: AgentLocks;
   interrupts: Interrupts;
   transcript: TranscriptStore;
   events: EventBus;
@@ -66,8 +67,8 @@ export type Runtime = {
   scheduler: Scheduler;
   /** What delivering a message needs, for the routes that deliver as Ankur. */
   deliver: DeliverDeps;
-  /** Queue a pass of the agent; returns the id of the run it opens or joins. `openedBy` is the message that asks for it, recorded when it opens the run. */
-  enqueue: (agentId: string, openedBy: string | null) => string;
+  /** Queue a pass of the agent, starting its work when it has none; `seq` is the message that asks for it, null for none. */
+  enqueue: (agentId: string, seq: number | null) => void;
   /** Coalesced `work_changed` events (see work-feed.ts). */
   work: WorkFeed;
   /** Each running agent's step in flight, for `presence` (see presence.ts). */
@@ -76,8 +77,8 @@ export type Runtime = {
   presenceFeed: PresenceFeed;
   /** Throttled `agent_thought` events from each model call's streamed thinking (see presence-feed.ts). */
   thoughts: ThoughtFeed;
-  /** The id of the agent's run in progress, or null when it has none. */
-  runOf: (agentId: string) => string | null;
+  /** Whether the agent has work in progress. */
+  working: (agentId: string) => boolean;
   /** Ends the agent's running loop, holds what is queued for it and halts its helper tasks (see stop.ts). */
   stop: (agentId: string, by: string) => Promise<StopResult>;
   waitUntilIdle: () => Promise<void>;
@@ -86,15 +87,15 @@ export type Runtime = {
   toolContext: (callerId: string | null, callerKind?: ToolCallerKind) => ToolContext;
 };
 
-/** An agent's run in progress. */
-type ActiveRun = {
+/** An agent's work in progress. */
+type ActiveWork = {
+  /** Names it in the agent's window, so the window knows which steps are this work's. */
   id: string;
-  /** Passes queued or running in it; the run ends when the last finishes. */
+  startedAt: Date;
+  /** Passes queued or running in it; the work ends when the last finishes. */
   passes: number;
-  /** Why a pass failed, recorded on the run's row. */
-  error: string | null;
-  /** Settles once the run's row is written. */
-  recorded: Promise<void>;
+  /** The newest message a pass was queued for, which the agent has handled when the work ends. */
+  seq: number | null;
 };
 
 /** Wire locks, interrupts and the agent loop for one process. */
@@ -107,11 +108,11 @@ export function createRuntime(opts: {
   config: Config;
   log: RuntimeLog;
 }): Runtime {
-  const locks = new RunLocks();
+  const locks = new AgentLocks();
   const interrupts = new Interrupts();
   /**
-   * Per agent, the run failure it last reported (request ids stripped), until one of its
-   * passes next finishes cleanly: the same failure on every run during an outage is reported
+   * Per agent, the failure it last reported (request ids stripped), until one of its
+   * passes next finishes cleanly: the same failure on every pass during an outage is reported
    * once, since each report starts a watcher that would fail the same way.
    */
   const reportedFailures = new Map<string, string>();
@@ -131,7 +132,7 @@ export function createRuntime(opts: {
     filesDir: opts.config.files.dir,
   };
   const windows = new ContextWindows(limits);
-  const active = new Map<string, ActiveRun>();
+  const active = new Map<string, ActiveWork>();
   const work = new WorkFeed(events);
   const presence = new PresenceTracker();
   const presenceFeed = new PresenceFeed(events, loadPresence, opts.log);
@@ -163,53 +164,45 @@ export function createRuntime(opts: {
   }
 
   /**
-   * enqueue queues a pass on the agent's run, starting a run when it has none. The run lock
-   * serializes passes; dropping one here would lose a second message that arrives while the
-   * agent is busy. Returns the id of the run the pass joins.
+   * enqueue queues a pass on the agent's work, starting it when it has none. The agent's lock
+   * serializes passes; dropping one here would lose a second message that arrives while the agent
+   * is busy.
    */
-  function enqueue(agentId: string, openedBy: string | null): string {
-    let run = active.get(agentId);
-    if (run === undefined) {
-      run = startRun(agentId, openedBy);
+  function enqueue(agentId: string, seq: number | null): void {
+    const current = active.get(agentId) ?? startWork(agentId);
+    current.passes += 1;
+    if (seq !== null) {
+      current.seq = Math.max(current.seq ?? seq, seq);
     }
-    run.passes += 1;
-    track(runAgent(agentId, run, interrupts.generation(agentId)));
-    return run.id;
+    track(runAgent(agentId, current, interrupts.generation(agentId)));
+  }
+
+  /** startWork opens the agent's work: the window replays its steps' thinking from here, presence shows it working, and `work_changed` goes out. */
+  function startWork(agentId: string): ActiveWork {
+    const current: ActiveWork = { id: randomUUID(), startedAt: new Date(), passes: 0, seq: null };
+    active.set(agentId, current);
+    windows.get(agentId).beginWork(current.id);
+    presence.workStarted(agentId, current.startedAt);
+    work.touch(agentId);
+    presenceFeed.touch(agentId);
+    return current;
   }
 
   /**
-   * startRun opens a run: the window replays its steps' thinking from here, presence shows it
-   * working, and its row is written, then `work_changed` sent, so a client that refetches finds it
-   * running. A failed write is logged; the run still runs.
+   * endWork closes the agent's work once its last pass finished: its steps settle in the window
+   * (see ContextWindow.settle), the messages it was queued for are handled, and `work_changed` goes
+   * out at once.
    */
-  function startRun(agentId: string, openedBy: string | null): ActiveRun {
-    const run: ActiveRun = { id: randomUUID(), passes: 0, error: null, recorded: Promise.resolve() };
-    active.set(agentId, run);
-    windows.get(agentId).beginRun(run.id);
-    presence.runStarted(agentId);
-    run.recorded = insertRun(opts.db, { id: run.id, agentId, openedByMessageId: openedBy })
-      .then(() => {
-        work.touch(agentId);
-        presenceFeed.touch(agentId);
-      })
-      .catch((err: unknown) => {
-        opts.log.error({ err, agentId, runId: run.id, code: "run_insert_failed" }, "recording the run failed");
-      });
-    track(run.recorded);
-    return run;
-  }
-
-  /**
-   * endRunOf closes the agent's run once its last pass finished: its steps settle in the window
-   * (see ContextWindow.settle), its row is closed (with the error a pass died of), and `work_changed`
-   * goes out at once.
-   */
-  async function endRunOf(agentId: string, run: ActiveRun): Promise<void> {
+  async function endWork(agentId: string, current: ActiveWork): Promise<void> {
     windows.get(agentId).settle();
     active.delete(agentId);
-    presence.runEnded(agentId);
-    await run.recorded;
-    await endRun(opts.db, run.id, new Date(), run.error);
+    presence.workEnded(agentId);
+    if (current.seq !== null) {
+      await opts.db
+        .update(agents)
+        .set({ handledSeq: sql`greatest(${agents.handledSeq}, ${current.seq})` })
+        .where(eq(agents.id, agentId));
+    }
     work.idle(agentId);
     presenceFeed.touch(agentId);
   }
@@ -223,8 +216,8 @@ export function createRuntime(opts: {
     );
   }
 
-  function runOf(agentId: string): string | null {
-    return active.get(agentId)?.id ?? null;
+  function working(agentId: string): boolean {
+    return active.has(agentId);
   }
 
   /** preempt cancels the model call the agent's running loop has out, so what just arrived is read before the call's answer is acted on. */
@@ -238,10 +231,10 @@ export function createRuntime(opts: {
   async function loadPresence(agentId: string): Promise<AgentPresence> {
     const watch = await watchOf(opts.db, agentId);
     const tasks = watch?.targets.some((target) => target.startsWith("task/")) === true ? await sessions.snapshot() : [];
-    return presenceOf({ working: active.has(agentId), run: presence.run(agentId), watch, tasks });
+    return presenceOf({ working: active.has(agentId), work: presence.work(agentId), watch, tasks });
   }
 
-  /** noteActivity records what the agent's run does now and, when that changed, touches its presence. */
+  /** noteActivity records what the agent's work does now and, when that changed, touches its presence. */
   function noteActivity(agentId: string, activity: string | null): void {
     if (presence.setActivity(agentId, activity)) {
       presenceFeed.touch(agentId);
@@ -252,7 +245,7 @@ export function createRuntime(opts: {
     return stopAgent({ db: opts.db, nas: opts.nas, interrupts }, agentId, by);
   }
 
-  const deliverDeps: DeliverDeps = { db: opts.db, transcript, events, enqueue, preempt, work, runOf };
+  const deliverDeps: DeliverDeps = { db: opts.db, transcript, events, enqueue, preempt, work };
   const scheduler = createScheduler({
     db: opts.db,
     events,
@@ -288,7 +281,7 @@ export function createRuntime(opts: {
     presence,
     presenceFeed,
     thoughts,
-    runOf,
+    working,
     stop,
     waitUntilIdle,
     route,
@@ -316,23 +309,23 @@ export function createRuntime(opts: {
       enqueue,
       preempt,
       work,
-      runOf,
-      runId: callerId === null ? null : runOf(callerId),
+      working,
+      workSince: callerId === null ? null : (active.get(callerId)?.startedAt ?? null),
     };
   }
 
   /**
-   * Acquire the run lock and run one pass of the agent's loop. A pass queued before a stop of the
+   * Acquire the agent's lock and run one pass of its loop. A pass queued before a stop of the
    * agent is dropped when it gets the lock, so a stop holds until something new is addressed to
-   * it. A pass that failed is reported and not retried. Passes wait for the lock without a
-   * deadline, so none is dropped. The pass that finishes last ends the run.
+   * it. A pass that failed is logged as `pass_failed`, reported and not retried. Passes wait for
+   * the lock without a deadline, so none is dropped. The pass that finishes last ends the work.
    */
-  async function runAgent(agentId: string, run: ActiveRun, queuedAt: number): Promise<void> {
+  async function runAgent(agentId: string, current: ActiveWork, queuedAt: number): Promise<void> {
     let release: (() => void) | undefined;
     try {
       release = await locks.acquire(agentId, null);
       if (interrupts.heldSince(agentId, queuedAt)) {
-        opts.log.info({ code: "run_held", agentId }, "queued pass dropped: the agent was stopped after it was queued");
+        opts.log.info({ code: "pass_held", agentId }, "queued pass dropped: the agent was stopped after it was queued");
         return;
       }
       const [agent] = await opts.db.select().from(agents).where(eq(agents.id, agentId));
@@ -343,56 +336,58 @@ export function createRuntime(opts: {
       if (!window.loaded) {
         await loadWindow(opts.db, transcript, window, agentId, limits.limitTokens);
       }
-      await runAgentLoop(loopDeps(agentId, run, window));
+      await runAgentLoop(loopDeps(agentId, window));
       reportedFailures.delete(agentId);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      opts.log.error({ err, agentId, runId: run.id, code: "run_failed" }, "run failed");
-      run.error ??= `run failed: ${message}`;
+      opts.log.error({ err, agentId, code: "pass_failed" }, "pass failed");
+      await writeAgentLog(opts.db, { agentId, event: "pass_failed", payload: { error: message } }).catch((logErr: unknown) => {
+        opts.log.error({ err: logErr, agentId, code: "pass_failed_log_failed" }, "recording the failed pass failed");
+      });
+      work.touch(agentId);
       const failure = message.replace(/req_[A-Za-z0-9]+/g, "req");
       if (reportedFailures.get(agentId) === failure) {
-        opts.log.warn({ code: "run_failure_repeat", agentId }, "run failed again with the error already reported");
+        opts.log.warn({ code: "pass_failure_repeat", agentId }, "pass failed again with the error already reported");
       } else {
         reportedFailures.set(agentId, failure);
-        await reportRunFailure(agentId, message).catch((reportErr: unknown) => {
+        await reportFailure(agentId, message).catch((reportErr: unknown) => {
           opts.log.error({ err: reportErr, agentId }, "failure report failed");
         });
       }
     } finally {
       release?.();
-      run.passes -= 1;
-      if (run.passes === 0) {
-        await endRunOf(agentId, run).catch((endErr: unknown) => {
-          opts.log.error({ err: endErr, agentId, runId: run.id, code: "run_end_failed" }, "closing the run failed");
+      current.passes -= 1;
+      if (current.passes === 0) {
+        await endWork(agentId, current).catch((endErr: unknown) => {
+          opts.log.error({ err: endErr, agentId, code: "work_end_failed" }, "closing the agent's work failed");
         });
       }
     }
   }
 
   /**
-   * reportRunFailure tells every agent waiting on the failed one that its work stopped, as a
+   * reportFailure tells every agent waiting on the failed one that its work stopped, as a
    * notice that wakes it, so it does not wait on a dead worker. Ankur never gets one: hath's
    * failures are its own to log, never his to read. Tool errors never get here: they come back
    * to the model as tool results.
    */
-  async function reportRunFailure(agentId: string, message: string): Promise<void> {
+  async function reportFailure(agentId: string, message: string): Promise<void> {
     const waiting = await opts.db.select({ agentId: watches.agentId }).from(watches).where(sql`${agentId} = any(${watches.targets})`);
     for (const watcher of waiting) {
       await deliverAgentMessage(deliverDeps, {
         fromAgentId: agentId,
         toAgentId: watcher.agentId,
         content: `${agentId} stopped before finishing because of an error: ${message}. Work after its last update was not done; message ${agentId} to try again.`,
-        notice: "run_failed",
+        notice: "work_failed",
       });
     }
   }
 
-  /** Tool execution and audit logging for a run. Null agentId is the router. */
+  /** Tool execution and audit logging for an agent's work, or the router's request when agentId is null. */
   function runHelpers(agentId: string | null) {
     const exec = (call: DwarToolUseBlock) => executeTool(toolContext(agentId), call);
     const write = async (event: "response" | "tool_result", payload: Record<string, unknown>) => {
-      const runId = agentId === null ? null : runOf(agentId);
-      await writeAgentLog(opts.db, { agentId, runId, event, payload });
+      await writeAgentLog(opts.db, { agentId, event, payload });
       if (agentId !== null) {
         work.touch(agentId);
       }
@@ -412,10 +407,11 @@ export function createRuntime(opts: {
   }
 
   /**
-   * The router's run. The router is ephemeral: each run sees only this utterance — no earlier
-   * run, nothing sent as Ankur, no reply to him, and nothing that arrives mid-run. The utterance
-   * is stored as a `utterance` message, which belongs to no conversation. Loops the model on
-   * Dwar's context-free chat/complete until it yields. Runs are serialized. Nothing caps the loop.
+   * One router request. The router is ephemeral: each request sees only this utterance — no
+   * earlier request, nothing sent as Ankur, no reply to him, and nothing that arrives meanwhile.
+   * The utterance is stored as a `utterance` message, which belongs to no conversation. Loops the
+   * model on Dwar's context-free chat/complete until it yields. Requests are serialized. Nothing
+   * caps the loop.
    */
   async function route(content: string): Promise<RoutedMessage[]> {
     const release = await locks.acquire(ROUTER_KEY, opts.config.runtime.router_queue_timeout_ms);
@@ -460,7 +456,7 @@ export function createRuntime(opts: {
   }
 
   /** One pass's deps: the agent's context and window, its folds of arrivals, its tools and its log. */
-  function loopDeps(agentId: string, run: ActiveRun, window: ContextWindow) {
+  function loopDeps(agentId: string, window: ContextWindow) {
     const helpers = runHelpers(agentId);
     return {
       agentId,

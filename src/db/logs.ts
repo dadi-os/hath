@@ -1,4 +1,4 @@
-/** Append durable agent log rows (response, tool_result, message). */
+/** Append durable agent log rows (response, tool_result, pass_failed). */
 
 import { randomUUID } from "node:crypto";
 import type { Db } from "./client.js";
@@ -13,8 +13,6 @@ export async function writeAgentLog(
     agentId: string | null;
     event: LogEvent;
     payload: Record<string, unknown>;
-    /** The run the row belongs to; null (or left out) outside any run. */
-    runId?: string | null | undefined;
   },
 ): Promise<void> {
   await db.insert(agentLogs).values({
@@ -22,6 +20,5 @@ export async function writeAgentLog(
     agentId: args.agentId,
     event: args.event,
     payload: args.payload,
-    runId: args.runId ?? null,
   });
 }

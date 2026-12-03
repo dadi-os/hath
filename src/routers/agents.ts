@@ -39,7 +39,7 @@ async function loadLive(app: FastifyInstance): Promise<Live> {
 /** Attach whether the agent is running, what it waits on, the agent's Nas tasks, and its presence (see runtime/presence.ts) for API responses. */
 function withLive(row: AgentRow, runtime: FastifyInstance["runtime"], live: Live): AgentRecord {
   const watch = live.watches.get(row.id);
-  const working = runtime.runOf(row.id) !== null;
+  const working = runtime.working(row.id);
   return {
     ...toAgentRecord(row),
     running: {
@@ -52,7 +52,7 @@ function withLive(row: AgentRow, runtime: FastifyInstance["runtime"], live: Live
     sessions: runtime.sessions.forAgent(live.tasks, row.id),
     presence: presenceOf({
       working,
-      run: runtime.presence.run(row.id),
+      work: runtime.presence.work(row.id),
       watch,
       tasks: live.tasks,
     }),
@@ -158,7 +158,7 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
       limit: query.limit,
       ...(before !== undefined ? { before } : {}),
       now: Date.now() * 1000,
-      working: app.runtime.runOf(id) !== null,
+      working: app.runtime.working(id),
       inFlight: app.runtime.thoughts.current(id),
     });
   });

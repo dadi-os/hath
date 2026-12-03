@@ -20,8 +20,6 @@ export async function insertMessage(
     kind?: MessageKind;
     /** The reminder's title, on a `reminder` message that has one. */
     reminderTitle?: string | null;
-    /** The run it belongs to when known as it is written: on a message to Ankur, the sender's run. */
-    runId?: string | null;
   },
 ): Promise<TranscriptEntry> {
   const [row] = await db
@@ -33,7 +31,6 @@ export async function insertMessage(
       content: args.content,
       kind: args.kind ?? "message",
       reminderTitle: args.reminderTitle ?? null,
-      runId: args.runId ?? null,
     })
     .returning();
   if (!row) {
@@ -48,11 +45,6 @@ export async function insertMessage(
  */
 export async function insertUtterance(db: Db, content: string): Promise<void> {
   await db.insert(messages).values({ id: randomUUID(), fromAgentId: null, toAgentId: null, content, kind: "utterance" });
-}
-
-/** Record the recipient's run message `id` opened or joined. */
-export async function stampMessageRun(db: Db, id: string, runId: string): Promise<void> {
-  await db.update(messages).set({ runId }).where(eq(messages.id, id));
 }
 
 /** Map a DB message row into a transcript entry. */

@@ -50,27 +50,24 @@ function deliverDeps(transcript: TranscriptStore) {
     db: handle.db,
     transcript,
     events: new EventBus(silentLog),
-    enqueue: () => randomUUID(),
+    enqueue: () => {},
     preempt: () => {},
-    runOf: () => null,
   };
 }
 
-test("deliverUserMessage persists a messages row stamped with the run it opened and writes no log row", async () => {
+test("deliverUserMessage persists a messages row, queues the agent for its seq and writes no log row", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, {
     name: "persist-worker",
     systemPrompt: "you persist",
   });
   const transcript = new TranscriptStore();
-  const runId = randomUUID();
-  let openedBy: string | null | undefined;
+  let queuedFor: number | null | undefined;
   const row = await deliverUserMessage(
     {
       ...deliverDeps(transcript),
-      enqueue: (_agentId, given) => {
-        openedBy = given;
-        return runId;
+      enqueue: (_agentId, seq) => {
+        queuedFor = seq;
       },
     },
     agentId,
@@ -83,18 +80,17 @@ test("deliverUserMessage persists a messages row stamped with the run it opened 
   assert.equal(stored[0]?.content, "hello durable");
   assert.equal(stored[0]?.fromAgentId, null);
   assert.equal(stored[0]?.toAgentId, agentId);
-  assert.equal(stored[0]?.runId, runId);
-  assert.equal(openedBy, row.id);
+  assert.equal(queuedFor, row.seq);
   assert.equal((await handle.db.select().from(agentLogs)).length, 0);
 });
 
-test("a message to Ankur is stamped with the sender's run in progress", async () => {
+test("a message to Ankur queues no agent", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const fromId = await insertAgent(handle.db, { name: "reporting-agent", systemPrompt: "from" });
-  const runId = randomUUID();
-  const row = await deliverAgentMessage({ ...deliverDeps(new TranscriptStore()), runOf: () => runId }, { fromAgentId: fromId, toAgentId: null, content: "done" });
+  const queued: string[] = [];
+  const row = await deliverAgentMessage({ ...deliverDeps(new TranscriptStore()), enqueue: (agentId) => void queued.push(agentId) }, { fromAgentId: fromId, toAgentId: null, content: "done" });
   const [stored] = await handle.db.select().from(messages).where(eq(messages.id, row.id!));
-  assert.equal(stored?.runId, runId);
+  assert.deepEqual([stored?.toAgentId, queued], [null, []]);
 });
 
 test("an utterance is stored apart from every conversation and never hydrates a transcript", async () => {
@@ -230,7 +226,6 @@ test("GET /threads and GET /agents/:id/messages return human-thread history", as
       events: runtime.events,
       enqueue: runtime.enqueue,
       preempt: runtime.deliver.preempt,
-      runOf: runtime.runOf,
     },
     { fromAgentId: agentId, toAgentId: null, content: "pong" },
   );
@@ -547,7 +542,6 @@ test("POST /agents/:id/read marks a thread read across devices and /threads coun
     events: runtime.events,
     enqueue: runtime.enqueue,
     preempt: runtime.deliver.preempt,
-    runOf: runtime.runOf,
   };
   await deliverUserMessage(deps, agentId, "ping");
   const first = await deliverAgentMessage(deps, { fromAgentId: agentId, toAgentId: null, content: "one" });

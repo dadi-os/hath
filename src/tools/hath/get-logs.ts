@@ -82,8 +82,8 @@ export const getLogs = defineTool({
     const party: SQL = eq(agentLogs.agentId, targetId);
     const limit = parsed.limit ?? 50;
     const filters: SQL[] = [party];
-    if (targetId === ctx.callerId && ctx.runId !== null) {
-      filters.push(sql`${agentLogs.runId} is distinct from ${ctx.runId}::uuid`);
+    if (targetId === ctx.callerId && ctx.workSince !== null) {
+      filters.push(lt(agentLogs.createdAt, ctx.workSince));
     }
     if (parsed.event) {
       filters.push(eq(agentLogs.event, parsed.event));

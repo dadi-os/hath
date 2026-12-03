@@ -220,8 +220,7 @@ test("deliverAgentMessage of a reminder firing opens a run and stamps the messag
       seen.push(event);
     }
   });
-  const enqueued: Array<{ agentId: string; openedBy: string | null }> = [];
-  const runId = randomUUID();
+  const enqueued: Array<{ agentId: string; seq: number | null }> = [];
 
   const beforeLen = transcript.inboundAfter(toId, 0).length;
   const row = await deliverAgentMessage(
@@ -229,12 +228,10 @@ test("deliverAgentMessage of a reminder firing opens a run and stamps the messag
       db: handle.db,
       transcript,
       events,
-      enqueue: (agentId, openedBy) => {
-        enqueued.push({ agentId, openedBy });
-        return runId;
+      enqueue: (agentId, seq) => {
+        enqueued.push({ agentId, seq });
       },
       preempt: () => {},
-      runOf: () => null,
     },
     {
       fromAgentId: toId,
@@ -246,9 +243,9 @@ test("deliverAgentMessage of a reminder firing opens a run and stamps the messag
 
   assert.equal(transcript.inboundAfter(toId, 0).length, beforeLen + 1);
   assert.equal(seen.length, 1);
-  assert.deepEqual(enqueued, [{ agentId: toId, openedBy: row.id }]);
+  assert.deepEqual(enqueued, [{ agentId: toId, seq: row.seq }]);
   const [stored] = await handle.db.select().from(messages).where(eq(messages.id, row.id!));
-  assert.deepEqual([stored?.runId, stored?.kind, stored?.reminderTitle], [runId, "reminder", "Ping"]);
+  assert.deepEqual([stored?.kind, stored?.reminderTitle], ["reminder", "Ping"]);
   assert.deepEqual([(seen[0] as { kind?: string }).kind], ["reminder"]);
   const logs = await handle.db.select().from(agentLogs);
   assert.equal(logs.length, 0);

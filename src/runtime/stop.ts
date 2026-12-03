@@ -1,4 +1,4 @@
-/** Stopping an agent: end its run, hold what is queued for it, halt its helper tasks. */
+/** Stopping an agent: end its work, hold what is queued for it, halt its helper tasks. */
 
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
@@ -14,8 +14,8 @@ export type StopDeps = { db: Db; nas: NasClient; interrupts: Interrupts };
 /** What a stop did (the body of `POST /agents/:id/stop`). */
 export type StopResult = {
   agent_id: string;
-  /** True when the agent's loop was running and was ended. */
-  ended_run: boolean;
+  /** True when the agent was working and its work was ended. */
+  was_working: boolean;
   /** The helper tasks halted, as task addresses such as `task/browser/3`. */
   stopped_tasks: string[];
   /** Tasks that could not be halted, never skipped silently. */
@@ -24,12 +24,12 @@ export type StopResult = {
 
 /**
  * stopAgent ends `agentId`'s running loop at once (the model call in flight is cancelled and no
- * further tool call runs), drops every run already queued for it, halts every helper task it
+ * further tool call runs), drops every pass already queued for it, halts every helper task it
  * steered that Nas reports working, and drops its watch, so nothing already addressed to it
  * restarts it: only something new does. Its reminders stay as they are.
  */
 export async function stopAgent(deps: StopDeps, agentId: string, by: string): Promise<StopResult> {
-  const endedRun = deps.interrupts.stop(agentId);
+  const wasWorking = deps.interrupts.stop(agentId);
   deps.interrupts.hold(agentId);
   await clearWatch(deps.db, agentId);
   const steered = await deps.db.select({ task: helperSteers.task }).from(helperSteers).where(eq(helperSteers.agentId, agentId));
@@ -55,5 +55,5 @@ export async function stopAgent(deps: StopDeps, agentId: string, by: string): Pr
     }
   });
   await recordActivity(deps.db, { agentId, kind: "stop", subject: agentId, digest: `stopped by ${by}` });
-  return { agent_id: agentId, ended_run: endedRun, stopped_tasks: stopped, halt_failed: failed };
+  return { agent_id: agentId, was_working: wasWorking, stopped_tasks: stopped, halt_failed: failed };
 }

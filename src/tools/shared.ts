@@ -7,7 +7,7 @@ import { HathError } from "../errors.js";
 import type { DwarImageBlock, DwarTextBlock } from "../types/domain.js";
 import type { WorkFeed } from "../runtime/work-feed.js";
 import type { EventBus } from "../runtime/events.js";
-import type { RunLocks } from "../runtime/locks.js";
+import type { AgentLocks } from "../runtime/locks.js";
 import type { TranscriptStore } from "../runtime/transcript.js";
 import type { DwarClient } from "../dwar/client.js";
 import type { GharClient } from "../ghar/client.js";
@@ -45,7 +45,7 @@ export type ToolContext = {
   nas: NasClient;
   dwar: DwarClient;
   devices: DeviceGateway;
-  locks: RunLocks;
+  locks: AgentLocks;
   transcript: TranscriptStore;
   events: EventBus;
   sessions: HostSessions;
@@ -56,16 +56,16 @@ export type ToolContext = {
   /** Keeps `work` running, and counted by waitUntilIdle, after the tool call that started it has returned. A failure is logged. */
   background: (work: Promise<void>) => void;
   toolDebounce: ToolDebounce;
-  /** Queue a run for the agent; returns the id of the run it opens or joins (see runtime/engine.ts). */
-  enqueue: (agentId: string, openedBy: string | null) => string;
+  /** Queue a pass of the agent, starting its work when it has none; `seq` is the message that asks for it (see runtime/engine.ts). */
+  enqueue: (agentId: string, seq: number | null) => void;
   /** Cancels the model call the agent's running loop has out (see runtime/engine.ts). */
   preempt: (agentId: string) => void;
   /** Told of each message that reaches an agent (see runtime/work-feed.ts). */
   work?: WorkFeed;
-  /** The id of the agent's run in progress, or null (see runtime/engine.ts). */
-  runOf: (agentId: string) => string | null;
-  /** The id of the caller's run in progress, or null for the router. */
-  runId: string | null;
+  /** Whether the agent has work in progress (see runtime/engine.ts). */
+  working: (agentId: string) => boolean;
+  /** When the caller's work in progress began; null for the router. */
+  workSince: Date | null;
 };
 
 /**

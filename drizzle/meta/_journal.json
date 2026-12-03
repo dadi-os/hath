@@ -274,6 +274,13 @@
       "when": 1793736000000,
       "tag": "0038_rolling_transcript",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1793822400000,
+      "tag": "0039_drop_runs",
+      "breakpoints": true
     }
   ]
 }
