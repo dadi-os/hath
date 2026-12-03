@@ -100,9 +100,9 @@ Every item has a key: a message its `seq`, a work block its `id`, an entry its b
 
 **Live thinking.** Hold at most one thought per agent. An `agent_thought` with a different `step`, or with `reset`, replaces what is held; one with the same `step` replaces it when its `seq` is higher. `thinking` is the whole thinking so far, so any single event is enough to show it. On a refetched newest page, set the held thought from the running block's `in_flight` (no running block, or a null `in_flight`, drops it): that is how a written step stops showing as live. `step` numbers the agent's model calls; it never repeats for an agent while Hath runs, and Hath restarting drops the event stream, so a client that reconnects drops what it holds.
 
-## Clients never see runs
+## Built from the log
 
-The thread is built from messages and log rows alone. The router's `run_id` (`GET /router`, `router_*` events, `router_busy`) names a router request, not an agent's work.
+The thread is built from `messages` and `agent_logs` alone (failures are `pass_failed` log rows); Hath keeps no other record of an agent's work. The router's `request_id` (`GET /router`, `router_*` events, `router_busy`) names a router request, not an agent's work.
 
 ## Performance
 
