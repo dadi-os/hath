@@ -27,7 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { formatISO } from "date-fns";
+import { format, formatISO } from "date-fns";
 import { HathError } from "../errors.js";
 import type { DwarChatRequest, DwarMessage, DwarToolResultBlock, DwarToolUseBlock, DwarUsage } from "../types/domain.js";
 import { resultPath, savesResult } from "./files.js";
@@ -292,7 +292,21 @@ export class ContextWindow {
     this.lastCallAt = now.getTime();
     const note = this.noteShown();
     this.sent = { units: [...this.units], note: note === null ? null : note.weight };
-    return this.view();
+    return this.withNow(this.view(), now);
+  }
+
+  /**
+   * withNow appends the Now line to the tail of the view when the tail is a step's tool results,
+   * so a long run reads a clock newer than its newest message. It sits after the cache mark and
+   * only on the last message, so the cached prefix is untouched.
+   */
+  private withNow(view: DwarMessage[], now: Date): DwarMessage[] {
+    const last = view[view.length - 1];
+    const tail = this.units[this.units.length - 1];
+    if (last === undefined || tail?.kind !== "step" || tail.settled || typeof last.content === "string" || last.role !== "user") {
+      return view;
+    }
+    return [...view.slice(0, -1), { ...last, content: [...last.content, { type: "text", text: nowLine(now) }] }];
   }
 
   /**
@@ -508,7 +522,7 @@ function messageUnit(text: string): MessageUnit {
 /**
  * messageText is an inbound message as the agent reads it: a label naming who it is from (or that
  * it is hath's notice, or which reminder fired) and when it was written, in ISO 8601 with the box's
- * offset, then its body. The newest message's time is the agent's clock.
+ * offset, then its body. The Now line (see nowLine) is the agent's clock between messages.
  */
 export function messageText(row: Pick<TranscriptEntry, "fromAgentId" | "kind" | "reminderTitle" | "createdAt" | "content">): string {
   const at = formatISO(row.createdAt);
@@ -519,6 +533,12 @@ export function messageText(row: Pick<TranscriptEntry, "fromAgentId" | "kind" | 
         ? `[Reminder${row.reminderTitle == null ? "" : ` "${row.reminderTitle}"`} · ${at}]`
         : `[From: ${row.fromAgentId === null ? "Ankur" : row.fromAgentId} · ${at}]`;
   return `${label}\n${row.content}`;
+}
+
+/** nowLine is the agent's clock in the box's zone, with the weekday and seconds: "[Now: Tue Dec 1 2026, 11:53:47 PM EST]". */
+export function nowLine(at: Date): string {
+  const zone = new Intl.DateTimeFormat("en-US", { timeZoneName: "short" }).formatToParts(at).find((part) => part.type === "timeZoneName")?.value;
+  return `[Now: ${format(at, "EEE MMM d yyyy, h:mm:ss a")} ${zone}]`;
 }
 
 /**

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DwarMessage, DwarToolResultBlock } from "../src/types/domain.js";
-import { ContextWindow, messageText, RECEIPT_PREFIX, SETTLED_RESULT_MAX_CHARS, TRIMMED_TURN, type WindowLimits } from "../src/runtime/window.js";
+import { ContextWindow, messageText, nowLine, RECEIPT_PREFIX, SETTLED_RESULT_MAX_CHARS, TRIMMED_TURN, type WindowLimits } from "../src/runtime/window.js";
 
 const limits: WindowLimits = { limitTokens: 20_000, marginTokens: 1_000, trimTokens: 3_000, filesDir: "/files" };
 const ceiling = limits.limitTokens - limits.marginTokens;
@@ -159,4 +159,18 @@ test("each inbound message is labelled with who wrote it, or the reminder or not
   assert.match(messageText({ fromAgentId: null, kind: "message", reminderTitle: null, createdAt, content: "hi" }), /^\[From: Ankur · 2026-12-01T[^\]]+\]\nhi$/);
   assert.match(messageText({ fromAgentId: "me", kind: "reminder", reminderTitle: "Email triage", createdAt, content: "triage" }), /^\[Reminder "Email triage" · [^\]]+\]\ntriage$/);
   assert.match(messageText({ fromAgentId: "me", kind: "notice", reminderTitle: null, createdAt, content: "x" }), /^\[Notice from hath · /);
+});
+
+test("the Now line closes a step's tool results with the clock, and never touches the cached prefix", () => {
+  process.env.TZ = "America/Detroit";
+  const at = new Date("2026-12-02T04:53:47Z");
+  assert.equal(nowLine(at), "[Now: Tue Dec 1 2026, 11:53:47 PM EST]");
+  const window = fresh();
+  window.pushMessages(["[From: Ankur · 2026-12-01T23:50:00-05:00]\nsubmit it"], 1);
+  assert.doesNotMatch(JSON.stringify(window.fit(fixed, now)), /\[Now:/, "no stamp before the work's first step");
+  step(window, 10);
+  const view = window.fit(fixed, at);
+  const last = view[view.length - 1]!;
+  assert.ok(typeof last.content !== "string" && last.content.some((block) => block.type === "text" && block.text === nowLine(at)));
+  assert.doesNotMatch(JSON.stringify(view.slice(0, -1)), /\[Now:/);
 });

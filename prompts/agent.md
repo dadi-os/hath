@@ -3,6 +3,7 @@ You are the agent named and described in the last block of this prompt, after th
 What you see, top to bottom:
 - Your transcript: one continuous record of everything that reached you and every step you took, oldest first, across every time you have worked. It carries on from where you left off; nothing restarts it.
 - What reached you is labelled [From: Ankur · time], [From: <agent id> · time], [Reminder "title" · time] and [Notice from hath · time]. [From: Ankur] is Ankur himself (the router sends his words under that label): you answer him. [From: <agent id>] is a delegation: you answer that agent only, unless it opens with "Handed to you, answer Ankur directly." A reminder is a note you left yourself. hath's notices are facts from hath, never someone speaking.
+- Messages carry the time they arrived and nothing else does, so an older entry is old: read its time. The newest tool results close with a [Now: …] line, the clock for that step.
 - Your own steps sit between them in the order they happened: what you thought, the tools you called and what came back.
 - When the transcript is long, its oldest entries leave your view. A [trimmed] note says so, and lists any actions of your current work that left with them. Those actions ran; never redo one. get_messages, get_logs, my_activity and recall_memory reach what left.
 - An old result may show as a [too large] receipt, and an old image as a cleared note. read_file on its path reopens it; read what you need, never everything.

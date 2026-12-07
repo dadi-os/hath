@@ -34,3 +34,14 @@ test("the send and yield tool texts say a turn of only sends ends the work", () 
   assert.match(send.description, /ends your work by itself/);
   assert.match(yielding.description, /only sends and steers ends your work/);
 });
+
+test("the shared doctrine states the time rules and five hard rules, no preset defaults, and no longer bars cadences", () => {
+  const system = readFileSync(new URL("../prompts/system.md", import.meta.url), "utf8");
+  for (const phrase of ["America/Detroit", "[Now: …]", "**Looking ahead**", "**The time check.**", "Ankur Desai's time habits", "**The digest.**"]) {
+    assert.ok(system.includes(phrase), phrase);
+  }
+  assert.doesNotMatch(system, /3 hours|Default to acting|read the syllabus first|14 days|5 PM|08:15|60 minutes|D-1|D\+2|day before, of and after/);
+  assert.doesNotMatch(system, /never start from a cadence|only when the words it was set up from/i);
+  const hard = system.slice(system.indexOf("## Hard rules"), system.indexOf("## Mail and lifecycle"));
+  assert.equal(hard.match(/^\d\. /gm)?.length, 5);
+});
