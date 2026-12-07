@@ -54,6 +54,13 @@ backoff_ms = [500, 1000, 2000]
 # How long a device_* tool waits for the target device to POST a command result.
 timeout_ms = 30000
 
+[push]
+# The APNs topic: the iPhone app's bundle id.
+topic = "com.dadi.khisso"
+timeout_ms = 10000
+retry_attempts = 3
+backoff_ms = [500, 1000, 2000]
+
 [files]
 # The box folder hath keeps its caches in, made by writing to it through Nas: tool results
 # too large for a prompt under results/ and text taken from PDFs under pdf/. It is dadi's

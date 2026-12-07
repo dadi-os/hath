@@ -21,6 +21,11 @@ export type RuntimeEvent =
     }
   /** Ankur read `agent_id`'s thread through `read_seq`, on any device. */
   | { type: "thread_read"; agent_id: string; read_seq: number; unread: number; at: string }
+  /**
+   * Something Ankur should hear about while he is away (see notifications.ts): an agent's message to him. Hath decides this once,
+   * for every client; `id` is stable per message, `text` is the plain-text preview (it stays on the mesh: the push carries no text).
+   */
+  | { type: "notification"; id: string; agent_id: string; seq: number; text: string; at: string }
   /** An agent's presence changed (see presence.ts); at most once a second per agent, only when it differs from the last sent. */
   | { type: "agent_presence"; agent_id: string; presence: AgentPresence; at: string }
   /**

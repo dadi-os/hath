@@ -56,6 +56,12 @@ const fileSchema = z.object({
   devices: z.object({
     timeout_ms: z.number().int().positive(),
   }),
+  push: z.object({
+    topic: z.string().min(1),
+    timeout_ms: z.number().int().positive(),
+    retry_attempts: z.number().int().positive(),
+    backoff_ms: z.array(z.number().min(0)).nonempty(),
+  }),
   files: z.object({
     dir: z.string().refine((dir) => dir.startsWith("/") && !dir.endsWith("/"), {
       message: "files.dir must be an absolute path without a trailing slash",
@@ -68,6 +74,9 @@ const fileSchema = z.object({
 });
 
 export type FileConfig = z.infer<typeof fileSchema>;
+
+/** The APNs credentials: the key's id, the Apple team and the `.p8` signing key's text. */
+export type ApnsCredentials = { keyId: string; teamId: string; privateKey: string };
 
 export type Config = {
   serviceRoot: string;
@@ -82,6 +91,8 @@ export type Config = {
     host: string;
     port: number;
     logLevel: typeof LOG_LEVEL;
+    /** Null when push is not set up: no `APNS_*` variable is set (see readApnsCredentials). */
+    apns: ApnsCredentials | null;
   };
   runtime: FileConfig["runtime"];
   dwar: FileConfig["dwar"];
@@ -89,6 +100,7 @@ export type Config = {
   ghar: FileConfig["ghar"];
   nas: FileConfig["nas"];
   devices: FileConfig["devices"];
+  push: FileConfig["push"];
   files: FileConfig["files"];
   schedule: FileConfig["schedule"];
 };
@@ -108,6 +120,31 @@ export function loadFileConfig(): FileConfig {
   return parsed.data;
 }
 
+/**
+ * The APNs credentials from `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY_FILE` (the path of the `.p8` key).
+ * None set means push is off, which Hath logs at startup; all three set means on.
+ * @throws When only some are set, or the key file cannot be read.
+ */
+export function readApnsCredentials(env: NodeJS.ProcessEnv): ApnsCredentials | null {
+  const names = ["APNS_KEY_ID", "APNS_TEAM_ID", "APNS_KEY_FILE"] as const;
+  const missing = names.filter((name) => !env[name]);
+  if (missing.length === names.length) {
+    return null;
+  }
+  if (missing.length > 0) {
+    throw new Error(`push needs ${names.join(", ")} together; missing ${missing.join(", ")}`);
+  }
+  const keyFile = env.APNS_KEY_FILE as string;
+  let privateKey: string;
+  try {
+    privateKey = readFileSync(keyFile, "utf8");
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`cannot read APNS_KEY_FILE ${keyFile}: ${reason}`, { cause: err });
+  }
+  return { keyId: env.APNS_KEY_ID as string, teamId: env.APNS_TEAM_ID as string, privateKey };
+}
+
 let cached: Config | undefined;
 
 /** Clear the memoized config (tests only). */
@@ -117,7 +154,7 @@ export function resetConfigCache(): void {
 
 /**
  * Load process config from config.toml and required env.
- * @throws When config.toml is invalid, DATABASE_URL is missing, or TZ is missing or not an IANA zone.
+ * @throws When config.toml is invalid, DATABASE_URL is missing, TZ is missing or not an IANA zone, or the APNS_* variables are partly set.
  */
 export function loadConfig(): Config {
   if (cached) {
@@ -147,6 +184,7 @@ export function loadConfig(): Config {
       host: HOST,
       port: PORT,
       logLevel: LOG_LEVEL,
+      apns: readApnsCredentials(process.env),
     },
     runtime: file.runtime,
     dwar: file.dwar,
@@ -154,6 +192,7 @@ export function loadConfig(): Config {
     ghar: file.ghar,
     nas: file.nas,
     devices: file.devices,
+    push: file.push,
     files: file.files,
     schedule: file.schedule,
   };

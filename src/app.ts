@@ -12,6 +12,8 @@ import { hydrateTranscript } from "./db/messages.js";
 import { reportLostAsync } from "./runtime/async.js";
 import { recoverInterruptedWork } from "./runtime/recovery.js";
 import { registerV1 } from "./routers/index.js";
+import { ApnsClient } from "./push/apns.js";
+import { PushNotifier, pushDeviceStore } from "./push/notifier.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -86,9 +88,31 @@ export async function buildApp(
   if (!deps.runtime) {
     runtime.helperReports.start();
   }
+  const apnsCredentials = config.env.apns;
+  const apns = apnsCredentials
+    ? new ApnsClient({ credentials: apnsCredentials, topic: config.push.topic, timeoutMs: config.push.timeout_ms })
+    : null;
+  const pushNotifier = apns
+    ? new PushNotifier({
+        devices: pushDeviceStore(deps.db),
+        apns,
+        events: runtime.events,
+        log: app.log,
+        retryAttempts: config.push.retry_attempts,
+        backoffMs: config.push.backoff_ms,
+      })
+    : null;
+  if (pushNotifier) {
+    pushNotifier.start();
+    app.log.info({ topic: config.push.topic }, "push notifications on");
+  } else {
+    app.log.info("push notifications off: no APNS_* variables set");
+  }
   app.addHook("onClose", async () => {
     runtime.scheduler.stop();
     runtime.helperReports.stop();
+    pushNotifier?.stop();
+    apns?.close();
   });
 
   app.setErrorHandler((err, request, reply) => {

@@ -244,3 +244,19 @@ export type MessageRow = typeof messages.$inferSelect;
 export type ReminderRow = typeof reminders.$inferSelect;
 export type ActivityRow = typeof agentActivity.$inferSelect;
 export type WatchRow = typeof watches.$inferSelect;
+
+/**
+ * A phone that takes push notifications (see push/). `token` is the APNs device token the app
+ * registered; `environment` is the APNs host that issued it (`sandbox` for builds run from Xcode,
+ * `production` for TestFlight and the App Store), so it is sent to the right one. A token APNs
+ * reports dead is deleted.
+ */
+export const pushDevices = pgTable("push_devices", {
+  token: text("token").primaryKey(),
+  environment: text("environment").$type<"sandbox" | "production">().notNull(),
+  /** What the device calls itself, for logs. */
+  name: text("name").notNull(),
+  registeredAt: timestamptz("registered_at").notNull().defaultNow(),
+  /** The last time the app registered this token. */
+  seenAt: timestamptz("seen_at").notNull().defaultNow(),
+}, (t) => [check("push_devices_environment_check", sql`${t.environment} IN ('sandbox', 'production')`)]);

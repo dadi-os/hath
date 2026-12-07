@@ -21,6 +21,7 @@ hath/
     yaad/         Yaad axios client
     ghar/         Ghar axios client
     nas/          Nas axios client (helper tasks + event stream, filesystem, terminals)
+    push/         APNs: the provider client (`apns.ts`) and the notifier that sends notifications and clears them (`notifier.ts`)
     runtime/      the engine (`engine.ts`), one agent's loop (`loop.ts`, `step.ts`, `interrupts.ts`), the rolling transcript (`window.ts`), what an agent reads (`context.ts`), runs (`recovery.ts`, `pending.ts`, `stop.ts`), the thread's live signal (`work-feed.ts`), the clock (`scheduler.ts`, `watches.ts`, `reminders.ts`), messaging (`deliver.ts`, `send.ts`), `tool-set.ts` (the tools an agent and the router hold), transcript cache, Inbox uploads (`inbox.ts`), `box://` links (`box-link.ts`), events, locks
     tools/        every tool defined by a zod schema and a handler, in one registry (a code file)
     routers/      HTTP routes + schemas
@@ -36,6 +37,14 @@ hath/
 `config.toml` (checked in): router queue timeout, tool-failure debounce, the recovery window, the prompt limit, margin and trim of the rolling transcript, the wait backoff, Dwar/Yaad/Ghar/Nas timeout and retry, and `[files]`: `dir`, the box folder Hath keeps files in, and `cache_retention_days`, how long the sweep keeps a cache file (see Files on the box).
 
 Topology is hardcoded in `src/constants.ts`.
+
+## Notifications and push
+
+One rule says what notifies (`runtime/notifications.ts`): a message an agent wrote to Ankur. Notices and reminder firings go to agents and never notify. Hath emits a `notification` event on `GET /events` (agent id, seq, plain-text preview) for any client to deliver, and Thaali's native notification follows it.
+
+The iPhone app registers its APNs token with `POST /push/devices` (`{token, environment: sandbox|production, name}`) and removes it with `DELETE /push/devices/:token`. Each notification becomes an alert push to every registered phone carrying the agent id and seq but no text; the app's notification service extension fetches the message from the box over the mesh, so the words do not pass through Apple. Reading a thread sends a silent push that clears it. A token APNs reports dead is deleted; other failures are logged with APNs' reason (`push_refused`, `push_failed`).
+
+Push is off until `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY_FILE` (the `.p8` path) are all set; none set logs "push notifications off", some set fails startup. The APNs topic and retry settings are `[push]` in `config.toml`. The appliance must mount the key and pass the three variables before push turns on; existing installs keep working without them.
 
 `DATABASE_URL` is required at startup (no empty default). Nas injects it in compose and on the appliance (`postgres://hath:hath@hath-postgres:5432/hath`). There is no Hath `.env` — Postgres is not Preferences-editable; `.env.example` documents the variables. `TZ` is required too and must be an IANA zone: it is the box's time zone, which Nas writes to `/var/lib/dadi/timezone.env` from `/etc/localtime` on every boot and the container loads with `EnvironmentFile=`; compose requires it in the shell.
 

@@ -23,6 +23,7 @@ import type { DwarChatRequest, DwarChatResponse, DwarToolUseBlock, RoutedMessage
 import { arrivalsSince, assembleContext, assembleRouterContext, loadWindow, routerUtterance } from "./context.js";
 import { deliverAgentMessage, type DeliverDeps } from "./deliver.js";
 import { EventBus } from "./events.js";
+import { startNotifications } from "./notifications.js";
 import { DeviceGateway } from "./devices.js";
 import { AgentLocks } from "./locks.js";
 import { runAgentLoop } from "./loop.js";
@@ -115,6 +116,7 @@ export function createRuntime(opts: {
   const reportedFailures = new Map<string, string>();
   const transcript = new TranscriptStore();
   const events = new EventBus(opts.log);
+  startNotifications(events);
   const devices = new DeviceGateway(events, opts.config.devices.timeout_ms);
   const sessions = new HostSessions(opts.nas);
   const files: FileStore = { nas: opts.nas, dir: opts.config.files.dir };
