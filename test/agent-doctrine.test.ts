@@ -18,3 +18,19 @@ test("the doctrines speak of one transcript: no jobs, wakes, requesters, statuse
     assert.doesNotMatch(text, /\bwakes?\b|requester|needs_input|\bblocked\b|answer time|\[Wake\]|\[Job|job #|"job":/i, name);
   }
 });
+
+test("the shared doctrine states the authority model and the delegation contract", () => {
+  const system = readFileSync(new URL("../prompts/system.md", import.meta.url), "utf8");
+  for (const heading of ["## What is his alone", "## Delegating and owning", "## Asking and reporting", "## Hard rules", "## Mail and lifecycle"]) {
+    assert.ok(system.includes(heading), heading);
+  }
+  assert.doesNotMatch(system, /\bhands, never a decision-maker\b|Never ask anyone to approve/i);
+});
+
+test("the send and yield tool texts say a turn of only sends ends the work", () => {
+  const send = agentTools().find((tool) => tool.name === "send_message")!;
+  const yielding = agentTools().find((tool) => tool.name === "yield")!;
+  assert.doesNotMatch(send.description, /does not end the turn/i);
+  assert.match(send.description, /ends your work by itself/);
+  assert.match(yielding.description, /only sends and steers ends your work/);
+});

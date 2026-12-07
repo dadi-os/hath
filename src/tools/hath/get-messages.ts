@@ -30,7 +30,7 @@ const MAX_RESULT_CHARS = 16_000;
 export const getMessages = defineTool({
   name: "get_messages",
   description:
-    "Read any agent's message history (yours by default), newest first: every message sent or received, with who it was from and to, its time and its status. It is how you find what was said (a plan, a list, an approval, a link) after it left your transcript. with keeps one conversation (another agent's id, or ankur); search keeps messages whose text contains that text; since and before (ISO times) bound them, and next_before pages back. A long message is cut to its opening (content_chars is its length). get_logs is for what you did, not what was said. As the router, name the agent; include_utterances adds what Ankur said to you.",
+    "Read any agent's message history (yours by default), newest first: every message sent or received, with who it was from and to, its time and its status. It is how you find what was said (a plan, a list, an approval, a link) after it left your transcript. with keeps one conversation (another agent's id, or ankur); search keeps messages whose text contains that text; since and before (ISO times) bound them, and next_before pages back. A long message is cut to its opening (content_chars is its length). get_logs is for what you did, not what was said. include_utterances is the router's alone; an agent does not pass it. Messages Ankur sent you, or relayed through others, are in your results: quote them when you hand down work that rests on his words.",
   input,
   inputSchema: {
     type: "object",

@@ -63,7 +63,7 @@ export const listAgentsInputSchema: Record<string, unknown> = {
 export const yieldTool: DwarTool = {
   name: YIELD,
   description:
-    "Stop for now. Call when you have nothing more to do right now. Sending a message or running other tools does not stop you by itself; yield does.",
+    "Stop for now. Call when you have nothing more to do right now. A turn of only sends and steers ends your work without it; other tools, such as a store or a read, do not.",
   input_schema: yieldInputSchema,
 };
 

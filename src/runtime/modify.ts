@@ -57,7 +57,7 @@ const modifyAgentPromptInput = z
 export const manageAgentTool: DwarTool = {
   name: MANAGE_AGENT,
   description:
-    "Retire yourself or a direct child, or reactivate a retired direct child. retired true retires the agent: it stops running and cannot be messaged or changed. retired false reactivates a retired direct child with its prompt, tools and history intact; only its parent can. The prompt is untouched either way — change it with modify_agent_prompt.",
+    "Retire yourself when your situation is over, or a direct child whose work is final (submitted, skipped, dropped, or the project finished); a parked child that waits on an answer stays active. retired true retires the agent: it stops running and cannot be messaged or changed. Never retire an agent to stop or control it: stopping is a message or stop_task. retired false reactivates a retired direct child with its prompt, tools and history intact, only to finish unfinished work; only its parent can. The prompt is untouched either way — change it with modify_agent_prompt.",
   input_schema: {
     type: "object",
     additionalProperties: false,

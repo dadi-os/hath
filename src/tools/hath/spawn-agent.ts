@@ -17,7 +17,7 @@ const input = z.object({
 export const spawnAgent = defineTool({
   name: "spawn_agent",
   description:
-    "Create a new agent as your child (as the router, a root agent). Give it an immutable kebab-case id named for what it owns, a charter (system_prompt: its purpose, who it works for and with), its icon from the catalogue, and for a standing agent its directory description, which every agent sees. It starts with the tools every agent holds (messaging, memory, scheduling, files, web search and fetch, browser and terminal tasks, and the house tools). Returns { agent_id }. Fails if the id is taken.",
+    "Create a new agent as your child (as the router, a root agent). Give it an immutable kebab-case id named for what it owns, a charter (system_prompt: its purpose, who it works for and with), its icon from the catalogue, and for a standing agent its directory description, which every agent sees. A worker (one bounded outcome, such as one application) takes no description; its parent retires it when its outcome is final. It starts with the tools every agent holds (messaging, memory, scheduling, files, web search and fetch, browser and terminal tasks, and the house tools). Returns { agent_id }. Fails if the id is taken.",
   input,
   inputSchema: {
     type: "object",
