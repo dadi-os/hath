@@ -47,9 +47,9 @@ test("POST /push/devices refuses a token that is not hex and an unknown environm
   const app = await appWith();
   try {
     const badToken = await app.inject({ method: "POST", url: "/push/devices", payload: { token: "not-a-token", environment: "sandbox", name: "x" } });
-    assert.equal(badToken.statusCode, 400);
+    assert.equal(badToken.statusCode, 422);
     const badEnv = await app.inject({ method: "POST", url: "/push/devices", payload: { token: TOKEN, environment: "staging", name: "x" } });
-    assert.equal(badEnv.statusCode, 400);
+    assert.equal(badEnv.statusCode, 422);
   } finally {
     await app.close();
   }
