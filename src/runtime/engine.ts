@@ -289,6 +289,7 @@ export function createRuntime(opts: {
   };
 
   function toolContext(callerId: string | null, callerKind: ToolCallerKind = callerId === null ? "router" : "agent"): ToolContext {
+    const stopCount = callerId === null ? 0 : interrupts.generation(callerId);
     return {
       db: opts.db,
       callerId,
@@ -311,6 +312,8 @@ export function createRuntime(opts: {
       work,
       working,
       workSince: callerId === null ? null : (active.get(callerId)?.startedAt ?? null),
+      stopped: () => callerId !== null && interrupts.heldSince(callerId, stopCount),
+      log: opts.log,
     };
   }
 

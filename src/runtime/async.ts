@@ -9,7 +9,7 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { pendingAsync } from "../db/schema.js";
-import { ok, type ToolContext, type ToolExecResult } from "../tools/shared.js";
+import { fail, ok, type ToolContext, type ToolExecResult } from "../tools/shared.js";
 import type { DwarToolUseBlock } from "../types/domain.js";
 import type { DeliverDeps } from "./deliver.js";
 import { resultPath, savesResult, writeBytes } from "./files.js";
@@ -35,21 +35,27 @@ export function deliverDeps(ctx: ToolContext): DeliverDeps {
 
 /**
  * runInBackground starts `run` for the caller's call and returns `{ pending: id }` at once;
- * the call's result reaches the caller as a message that wakes it when `run` settles. `run`
- * must return its outcome, never throw.
+ * the call's result reaches the caller as a message that wakes it when `run` settles; a `run`
+ * that throws is reported to the caller as a failure, and one that returns null (the caller was
+ * stopped, so nothing may wake it) ends without a message.
  */
 export async function runInBackground(
   ctx: ToolContext,
   agentId: string,
   call: DwarToolUseBlock,
-  run: () => Promise<ToolExecResult>,
+  run: () => Promise<ToolExecResult | null>,
 ): Promise<ToolExecResult> {
   await ctx.db.insert(pendingAsync).values({ id: call.id, agentId, toolName: call.name });
   ctx.background(
     (async () => {
-      const result = await run();
-      const content = await resultMessage(ctx, call, result);
-      await rewake(deliverDeps(ctx), agentId, { content, notice: "tool" });
+      const result = await run().catch((err: unknown) => {
+        ctx.log.error({ err, code: "background_call_failed", call: call.id, tool: call.name }, "background call threw");
+        return fail(`${call.name} stopped following its request after an unexpected error: ${err instanceof Error ? err.message : String(err)}`);
+      });
+      if (result !== null) {
+        const content = await resultMessage(ctx, call, result);
+        await rewake(deliverDeps(ctx), agentId, { content, notice: "tool" });
+      }
       await ctx.db.delete(pendingAsync).where(eq(pendingAsync.id, call.id));
     })(),
   );

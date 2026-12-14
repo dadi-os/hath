@@ -100,7 +100,7 @@ export const DATA_CHARS_PER_TOKEN = 1.7;
  */
 export const IMAGE_TOKEN_ESTIMATE = 1600;
 
-/** How many images the steps not yet compacted show at once: the newest. Older ones read as receipts. */
+/** How many images the steps not yet compacted show after a rewrite: the newest. Older ones read as receipts. */
 export const WORK_IMAGES_KEPT = 3;
 
 /**
@@ -110,6 +110,15 @@ export const WORK_IMAGES_KEPT = 3;
  * an hour and are shared by every agent, so they are read even then.
  */
 export const CACHE_WARM_MS = 5 * 60_000;
+
+/**
+ * How many content blocks a call may add behind the previous call's cache entry before the
+ * provider can no longer find it: Anthropic looks back 20 blocks from a mark. Past this many (a
+ * step of many parallel calls, a burst of arrivals) the previous call's last message is marked
+ * too (see fit), so the entry is read instead of the whole transcript written again. Under
+ * 20 for the blocks Dwar splits or merges.
+ */
+export const CACHE_LOOKBACK_GUARD = 15;
 
 /** How a window fits its prompt (config `runtime.prompt_*`). */
 export type WindowLimits = {
@@ -156,7 +165,7 @@ type StepUnit = {
 type Unit = MessageUnit | StepUnit;
 
 /** What a fit sent: the parts of the prompt, so the call's usage can measure them. */
-type Sent = { units: Unit[]; note: Weight | null };
+type Sent = { units: Unit[]; note: Weight | null; messages: number };
 
 /** What a window's prompt is fitted around: the system and tools, and the agent directory inside the system. */
 export type Fixed = Pick<DwarChatRequest, "system" | "tools"> & {
@@ -174,7 +183,7 @@ export type WindowChange =
   | "compacted"
   /** The work in progress shed its older thinking. */
   | "thinking"
-  /** Results already sent read as receipts: images past WORK_IMAGES_KEPT, or the largest results of a prompt still over. */
+  /** Results already sent read as receipts: images past WORK_IMAGES_KEPT at a rewrite, or the largest results of a prompt still over. */
   | "receipts"
   /** Messages already sent were cut to fit. */
   | "clipped"
@@ -187,6 +196,8 @@ export type FitReport = {
   cold: boolean;
   /** What changed in place since the previous call; empty when the prompt only grew. */
   changed: WindowChange[];
+  /** The previous call's last message was marked for the cache because more than CACHE_LOOKBACK_GUARD blocks followed it; a miss with this set means the mark was not enough. */
+  lookbackMarked: boolean;
   /** The prompt's tokens as the window counts them. */
   estimate: number;
   /** Tokens past `limit - margin` that nothing left could shrink; 0 when it fits. */
@@ -222,6 +233,8 @@ export class ContextWindow {
   private note: { text: string; weight: Weight } | null = null;
   private fixed: SentFixed | null = null;
   private sent: Sent | null = null;
+  /** How many messages the last measured call sent: the prompt the provider holds a cache entry for. */
+  private cachedMessages: number | null = null;
   /** What changed in place since the last call (see FitReport). */
   private changed = new Set<WindowChange>();
   /** When the agent's last call went out; undefined before its first in this process. */
@@ -276,7 +289,7 @@ export class ContextWindow {
 
   /**
    * pushStep appends one step of the work in progress: the model turn and its results, or the note
-   * that followed a turn that called no tool. Images past WORK_IMAGES_KEPT read as receipts.
+   * that followed a turn that called no tool.
    */
   pushStep(turn: DwarMessage, after: { results: DwarToolResultBlock[] } | { note: string }, outputTokens: number): void {
     const unit: StepUnit = {
@@ -295,7 +308,6 @@ export class ContextWindow {
     unit.weight.tokens = this.estimate(unit);
     this.units.push(unit);
     this.pushes += 1;
-    this.clearOldImages();
   }
 
   /** Record that the agent yielded with the transcript as it stands now. */
@@ -341,6 +353,7 @@ export class ContextWindow {
         this.adopt(fixed, offered);
       }
       this.compact();
+      this.clearOldImages();
       if (this.total() > ceiling) {
         this.dropWorkThinking();
       }
@@ -355,12 +368,14 @@ export class ContextWindow {
       this.clipMessages(ceiling);
     }
     const estimate = Math.round(this.total());
-    const report: FitReport = { cold, changed: [...this.changed], estimate, over: Math.max(0, estimate - ceiling) };
+    const messages = this.view();
+    const lookbackMarked = !cold && this.changed.size === 0 && this.cachedMessages !== null && this.markLookback(messages, this.cachedMessages);
+    const report: FitReport = { cold, changed: [...this.changed], lookbackMarked, estimate, over: Math.max(0, estimate - ceiling) };
     this.changed.clear();
     this.lastCallAt = now.getTime();
     const note = this.noteShown();
-    this.sent = { units: [...this.units], note: note === null ? null : note.weight };
-    return { system: this.fixed!.fixed.system, tools: this.fixed!.fixed.tools, messages: this.view(), report };
+    this.sent = { units: [...this.units], note: note === null ? null : note.weight, messages: messages.length };
+    return { system: this.fixed!.fixed.system, tools: this.fixed!.fixed.tools, messages, report };
   }
 
   /**
@@ -385,7 +400,22 @@ export class ContextWindow {
     if (fresh.length === 0 || residual < 0) {
       this.fixed.weight.tokens = Math.max(0, this.fixed.weight.tokens + residual);
     }
+    this.cachedMessages = this.sent.messages;
     this.sent = null;
+  }
+
+  /**
+   * markLookback marks message `cached` - 1 of `messages`, the last the previous call sent, when
+   * more than CACHE_LOOKBACK_GUARD blocks follow it; true when it did. Dwar keeps a one-hour entry
+   * at a mark, but the prefix is already cached there, so it is read, not written.
+   */
+  private markLookback(messages: DwarMessage[], cached: number): boolean {
+    const added = messages.slice(cached).reduce((sum, message) => sum + (typeof message.content === "string" ? 1 : message.content.length), 0);
+    if (cached === 0 || added <= CACHE_LOOKBACK_GUARD) {
+      return false;
+    }
+    messages[cached - 1] = { ...messages[cached - 1]!, cache_breakpoint: true };
+    return true;
   }
 
   /** cold is true when no call of the agent went out in the CACHE_WARM_MS before `now` in this process. */
@@ -535,7 +565,7 @@ export class ContextWindow {
     }
   }
 
-  /** clearOldImages shows the oldest images of steps not yet compacted as receipts once they hold more than WORK_IMAGES_KEPT; the newest step keeps its own. */
+  /** clearOldImages, at a rewrite, shows the oldest images of steps not yet compacted as receipts once they hold more than WORK_IMAGES_KEPT; the newest step keeps its own. Between rewrites images pile up, as everything else does. */
   private clearOldImages(): void {
     const live = this.units.flatMap((unit) =>
       unit.kind === "step" && !unit.compacted

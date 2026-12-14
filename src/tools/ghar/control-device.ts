@@ -17,20 +17,38 @@ function settled(run: GharControlRun): ToolExecResult {
   return fail(run.error ? `${run.error.type}: ${run.error.message}` : "control run failed without a reason");
 }
 
-/** followRun reads Ghar's run until it settles, however long that takes; a run Ghar no longer knows ends it. */
-async function followRun(ctx: ToolContext, runId: string): Promise<ToolExecResult> {
+/** The longest wait between reads of Ghar after a failed one. */
+const CONTROL_RETRY_MAX_MS = 60_000;
+
+/**
+ * followRun reads Ghar's run until it settles, however long that takes, and returns the result
+ * the agent is told, or null when the agent was stopped meanwhile. A read that fails for a reason
+ * that may pass (Ghar down, a timeout, a malformed answer) is logged and retried with a growing
+ * wait of at most CONTROL_RETRY_MAX_MS; Ghar answering 404 means it no longer knows the run, and
+ * any other refusal means it will not tell, and each ends the follow with that as its message.
+ */
+export async function followRun(ctx: Pick<ToolContext, "ghar" | "log" | "stopped">, runId: string, pollMs = CONTROL_POLL_MS): Promise<ToolExecResult | null> {
+  let wait = pollMs;
   for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, CONTROL_POLL_MS));
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    if (ctx.stopped()) {
+      return null;
+    }
     try {
       const run = await ctx.ghar.getControl(runId);
       if (run.status !== "running") {
         return settled(run);
       }
+      wait = pollMs;
     } catch (err) {
-      if (err instanceof HathError) {
+      if (err instanceof HathError && err.statusCode === 404) {
         return fail(`${err.type}: ${err.message}. Ghar no longer knows this request, so read the devices with get_device to see what happened.`);
       }
-      throw err;
+      if (err instanceof HathError && err.statusCode >= 400 && err.statusCode < 500) {
+        return fail(`${err.type}: ${err.message}. Ghar would not report on this request, so read the devices with get_device to see what happened.`);
+      }
+      ctx.log.warn({ err, code: "control_follow_failed", run: runId, retry_ms: wait }, "reading a control run failed; retrying");
+      wait = Math.min(wait * 2, CONTROL_RETRY_MAX_MS);
     }
   }
 }

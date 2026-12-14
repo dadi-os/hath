@@ -17,6 +17,7 @@ import type { DeviceGateway } from "../runtime/devices.js";
 import type { HostSessions } from "../runtime/sessions.js";
 import type { FileStore } from "../runtime/files.js";
 import type { ToolDebounce } from "../runtime/tool-debounce.js";
+import type { RuntimeLog } from "../runtime/engine.js";
 
 export type ToolExecResult = {
   /** The result as text: what the log, the thread and events store. Never holds image bytes. */
@@ -66,6 +67,9 @@ export type ToolContext = {
   working: (agentId: string) => boolean;
   /** When the caller's work in progress began; null for the router. */
   workSince: Date | null;
+  /** True once the caller was stopped after this context was made (see runtime/stop.ts); false for the router. */
+  stopped: () => boolean;
+  log: RuntimeLog;
 };
 
 /**

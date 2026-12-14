@@ -224,6 +224,8 @@ export type DwarMessage = {
   /** Which provider produced an assistant turn; Dwar replays its own
    * provider's turns verbatim and translates the other's. */
   provider?: DwarProvider;
+  /** Ends a prefix the caller resends unchanged; Dwar keeps a one-hour provider cache entry there. At most one per request (see runtime/window.ts, which marks only to keep the provider's lookback in reach). */
+  cache_breakpoint?: boolean;
 };
 
 export type DwarTool = {

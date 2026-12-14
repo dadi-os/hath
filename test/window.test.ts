@@ -260,3 +260,75 @@ test("the Now line closes a step's tool results with the clock of the call it wa
   assert.ok(grewOnly(first, next));
   assert.equal((JSON.stringify(next).match(/\[Now:/g) ?? []).length, 2);
 });
+
+/** A step of `n` parallel tool calls: one assistant turn, one results message. */
+function wideStep(window: ContextWindow, n: number): void {
+  const calls = Array.from({ length: n }, (_, i) => ({ type: "tool_use" as const, id: `wide-${++ids}-${i}`, name: "web_fetch", input: { url: `https://example.com/${i}` } }));
+  const results: DwarToolResultBlock[] = calls.map((call) => ({ type: "tool_result", tool_use_id: call.id, content: "ok", is_error: false }));
+  window.pushStep({ role: "assistant", content: calls }, { results }, 50);
+}
+
+test("a call that adds more blocks than the provider looks back marks the previous call's last message, and the report says so", () => {
+  const window = fresh();
+  window.pushMessages(["[From: Ankur · t]\ngo"], 1);
+  step(window, 10);
+  const first = window.fit(fixed, now);
+  assert.equal(first.report.lookbackMarked, false);
+  window.measure(usage(0, 500));
+  const cached = first.messages.length;
+  wideStep(window, 9);
+  const second = window.fit(fixed, later(1));
+  assert.equal(second.report.lookbackMarked, true);
+  assert.deepEqual(second.report.changed, []);
+  const marked = second.messages.map((message, index) => (message.cache_breakpoint === true ? index : -1)).filter((index) => index >= 0);
+  assert.deepEqual(marked, [cached - 1], "one mark, on the last message the previous call sent");
+  assert.ok(grewOnly(first.messages.slice(0, cached - 1), second.messages), "nothing else of what was sent changed");
+  window.measure(usage(500, 900));
+  step(window, 10);
+  const third = window.fit(fixed, later(2));
+  assert.equal(third.report.lookbackMarked, false, "a small step needs no mark");
+  assert.ok(third.messages.every((message) => message.cache_breakpoint === undefined));
+});
+
+test("a burst of arrivals marks the previous call's last message too; a cold or rewritten prompt does not", () => {
+  const window = fresh();
+  step(window, 10);
+  const first = window.fit(fixed, now);
+  window.measure(usage(0, 500));
+  window.pushMessages(Array.from({ length: 20 }, (_, i) => `[From: Ankur · t]\nm${i}`), 20);
+  const burst = window.fit(fixed, later(1));
+  assert.equal(burst.report.lookbackMarked, true);
+  assert.equal(burst.messages[first.messages.length - 1]!.cache_breakpoint, true);
+  window.measure(usage(500, 900));
+  window.pushMessages(Array.from({ length: 20 }, (_, i) => `[From: Ankur · t]\nn${i}`), 40);
+  assert.equal(window.fit(fixed, later(10)).report.lookbackMarked, false, "a cold cache has no entry to reach");
+});
+
+test("images pile up between rewrites and a rewrite leaves the newest three", () => {
+  const window = fresh();
+  const shot = (): void => {
+    ids += 1;
+    const id = `shot-${ids}`;
+    window.pushStep(
+      { role: "assistant", content: [{ type: "tool_use", id, name: "screenshot", input: { path: `/s/${ids}.png` } }] },
+      { results: [{ type: "tool_result", tool_use_id: id, content: [{ type: "image", media_type: "image/png", data: "AAAA" }], is_error: false }] },
+      50,
+    );
+  };
+  window.pushMessages(["[From: Ankur · t]\nlook"], 1);
+  shot();
+  let previous = window.fit(fixed, now);
+  window.measure(usage(0, 1_000));
+  for (let i = 0; i < 4; i += 1) {
+    shot();
+    const next = window.fit(fixed, later(i + 1));
+    assert.deepEqual(next.report.changed, [], "an image never clears in place mid-work");
+    assert.ok(grewOnly(previous.messages, next.messages));
+    window.measure(usage(1_000, 500));
+    previous = next;
+  }
+  assert.equal((JSON.stringify(previous.messages).match(/"type":"image"/g) ?? []).length, 5);
+  const rewritten = window.fit(fixed, later(30));
+  assert.equal((JSON.stringify(rewritten.messages).match(/"type":"image"/g) ?? []).length, 3);
+  assert.equal((JSON.stringify(rewritten.messages).match(/cleared from view/g) ?? []).length, 2);
+});
