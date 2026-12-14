@@ -144,7 +144,7 @@ test("messages arriving while the agent works join the window after it, one turn
         provider: "anthropic" as const,
         content: [{ type: "tool_use" as const, id: `c${turn}`, name, input: {} }],
         stop_reason: "tool_use",
-        usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+        usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
       };
     },
     executeTool: async () => ({ content: "{}", isError: false, audit: {} }),

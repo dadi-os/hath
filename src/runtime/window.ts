@@ -7,18 +7,24 @@
  * calls, or with the note that followed a turn that called none). A tool call never loses its
  * result and a result never loses its call, because both live in one unit.
  *
- * Steps of the work in progress replay whole, thinking included, so the provider can continue its
- * tool loop. When the work ends its steps settle: their thinking is dropped (later work never
- * replays it), a turn that called no tool goes with its note, and a result over
- * SETTLED_RESULT_MAX_CHARS, or one holding an image, reads as a receipt naming the file it was
- * saved to. Settling is the one time older entries change, so the provider's cached prefix holds
- * from one stretch of work to the next up to where the last began.
+ * The provider caches each prompt's prefix for five minutes (Dwar marks the newest message), so a
+ * call reads from cache everything the agent's previous call sent, as long as nothing already sent
+ * changed. Between rewrites the prompt therefore only grows: a step replays whole, thinking and its
+ * Now line included, and a work that ends (settles) changes no byte. What a settled step sheds is
+ * shed at the next rewrite, the moment the whole transcript is written to the cache anyway: when
+ * the cache has gone cold, when the oldest entries must leave, or when the agent's own system part
+ * changed. That compaction drops its thinking and Now line, drops a turn that called no tool with
+ * its note, and shows a result longer than its tool keeps once settled (WindowLimits
+ * settledResultChars), or one holding an image, as a receipt naming the file it was saved to.
  *
- * Before each call the prompt is fitted: while it would pass `limit - margin` tokens, the work's
- * thinking leaves first (the newest turn's stays), then the oldest units leave in one jump down to
- * `limit - margin - trim`, so the cached prefix survives the steps between jumps; when the cache
- * has gone cold anyway the jump is only as large as it must be. A newest step that alone passes
- * the limit shows its largest results as receipts.
+ * At a rewrite the prompt is fitted: compaction first; then, while it would pass `limit - margin`,
+ * the work's thinking (the newest turn keeps its own); then the oldest units leave down to
+ * `limit - margin - trim`, so the next rewrite is `trim` tokens of new content away. A rewrite
+ * also takes the newest agent directory; between rewrites the system keeps the directory it was
+ * last written with. When the cache is cold the engine first reloads the window from the log
+ * (see needsLoad), so the rewrite refills what earlier trims and compactions shed. Whatever still
+ * passes `limit - margin` is shrunk outside a rewrite: the largest results read as receipts, then
+ * the largest messages are cut; a prompt that still passes is sent and reported, never refused.
  *
  * The prompt's size is known from the provider's own count: each call's usage measures the whole
  * prompt it sent, and the units, system and tools that were new in it share what that count adds
@@ -28,7 +34,6 @@
 
 import { createHash } from "node:crypto";
 import { format, formatISO } from "date-fns";
-import { HathError } from "../errors.js";
 import type { DwarChatRequest, DwarMessage, DwarToolResultBlock, DwarToolUseBlock, DwarUsage } from "../types/domain.js";
 import { resultPath, savesResult } from "./files.js";
 import { formatActions, resultText } from "./record.js";
@@ -49,16 +54,14 @@ export const CONTINUE_TURN = "[continue] The text you just wrote reached no one:
 export const CAPPED_TURN =
   "[continue] Your last turn ran out of output room while thinking and did nothing, and that thinking is gone. Do not plan it all again in your head: take the next step now, and for a large piece of work write the plan down first (a file, or a message) and then act on it a part at a time.";
 
-/** How many turns in a row may run out of output room while thinking before the work stops. */
-export const CAPPED_TURNS_MAX = 3;
-
 /** How a result shown as its receipt opens (see receipt). */
 export const RECEIPT_PREFIX = "[too large]";
 
 /**
- * A settled step replays a result up to this many characters (about 12k tokens, an eighth of the
- * prompt); a longer one reads as its receipt, so no single entry crowds out the transcript. On the
- * 15 days to 2026-12-01, 1.6% of tool results were longer and held 5.6% of all result text.
+ * How many characters of a tool's result a settled step keeps showing, for a tool that declares
+ * none (see ToolDefinition settledResultChars): about 12k tokens, an eighth of the prompt; a
+ * longer one reads as its receipt, so no single entry crowds out the transcript. On the 15 days to
+ * 2026-12-01, 1.6% of tool results were longer and held 5.6% of all result text.
  */
 export const SETTLED_RESULT_MAX_CHARS = 24_000;
 
@@ -72,8 +75,11 @@ const RECEIPT_HEAD_CHARS = 200;
 export const TRIMMED_TURN =
   "[trimmed] A note from hath, not a message: older entries of your transcript are out of view. get_messages, get_logs, my_activity and recall_memory reach them.";
 
-/** Introduces the actions of the current work's steps that left the view, listed after TRIMMED_TURN. */
+/** Introduces the actions of steps that left the view before the next rewrite, listed after TRIMMED_TURN. */
 const TRIMMED_ACTIONS = "Actions your recent steps took, which left your view. They ran; never redo one:";
+
+/** Closes a message cut to fit the prompt (see clipMessages). */
+const CUT_NOTE = "[cut] hath cut this message to fit your prompt; get_messages reaches the whole of it.";
 
 /**
  * Characters per token of prose (messages, thinking, system) when estimating what no call has
@@ -94,16 +100,16 @@ export const DATA_CHARS_PER_TOKEN = 1.7;
  */
 export const IMAGE_TOKEN_ESTIMATE = 1600;
 
-/** How many images the work in progress shows at once: the newest. Older ones read as receipts. */
+/** How many images the steps not yet compacted show at once: the newest. Older ones read as receipts. */
 export const WORK_IMAGES_KEPT = 3;
 
 /**
- * How long a prompt prefix stays cached after it was last read: Dwar marks the end of the settled
- * transcript with Anthropic's one-hour entry. Past this, the next call rewrites the whole prompt,
- * so a trim then costs nothing extra and fits as tightly as it can. A little under the hour, so a
- * call near the edge counts as cold.
+ * How long the provider keeps a prompt prefix after a call last read or wrote it: Dwar marks the
+ * newest message with Anthropic's five-minute entry. A call this long after the agent's previous
+ * one rewrites its whole transcript, so it is a rewrite (see fit). The system's own entries live
+ * an hour and are shared by every agent, so they are read even then.
  */
-export const CACHE_WARM_MS = 55 * 60_000;
+export const CACHE_WARM_MS = 5 * 60_000;
 
 /** How a window fits its prompt (config `runtime.prompt_*`). */
 export type WindowLimits = {
@@ -111,10 +117,12 @@ export type WindowLimits = {
   limitTokens: number;
   /** Room kept under the limit for what the estimate of new content may miss. */
   marginTokens: number;
-  /** How far under `limit - margin` a trim brings the prompt while the cache is warm. */
+  /** How far under `limit - margin` a rewrite brings the prompt. */
   trimTokens: number;
   /** The folder hath keeps files in (config `files.dir`), where large tool results are saved. */
   filesDir: string;
+  /** How many characters of a result of the named tool stay in view once compacted (see tool-set.ts settledResultChars). */
+  settledResultChars: (toolName: string) => number;
 };
 
 /** A part's weight in the prompt: measured by a call, or estimated until one sends it. */
@@ -130,12 +138,16 @@ type StepUnit = {
   results: DwarToolResultBlock[];
   /** The note that followed a turn that called no tool; null otherwise. */
   note: string | null;
+  /** The Now line that closed its results when it was the newest entry of a call; null until then and once compacted. */
+  now: string | null;
   /** The provider's output count for the turn: its weight while its thinking replays. */
   outputTokens: number | null;
   /** True while the turn replays its thinking. */
   thinking: boolean;
   /** True once its work ended (see settle). */
   settled: boolean;
+  /** True once a rewrite shed what a settled step sheds (see compact). */
+  compacted: boolean;
   /** The tool_use ids whose results read as receipts. */
   receipts: Set<string>;
   weight: Weight;
@@ -146,8 +158,53 @@ type Unit = MessageUnit | StepUnit;
 /** What a fit sent: the parts of the prompt, so the call's usage can measure them. */
 type Sent = { units: Unit[]; note: Weight | null };
 
-/** What a window's prompt is fitted around: the system and tools sent with it. */
-export type Fixed = Pick<DwarChatRequest, "system" | "tools">;
+/** What a window's prompt is fitted around: the system and tools, and the agent directory inside the system. */
+export type Fixed = Pick<DwarChatRequest, "system" | "tools"> & {
+  /** The agent directory as `system` holds it: a change to it alone waits for the next rewrite (see fit). */
+  directory: string;
+};
+
+/** What changed in place in a prompt since the agent's previous call, from the first changed byte on rewriting the cached prefix. */
+export type WindowChange =
+  /** The system or tools. */
+  | "fixed"
+  /** The oldest entries left the view. */
+  | "trimmed"
+  /** Settled steps shed their thinking, Now lines, text-only turns and long results. */
+  | "compacted"
+  /** The work in progress shed its older thinking. */
+  | "thinking"
+  /** Results already sent read as receipts: images past WORK_IMAGES_KEPT, or the largest results of a prompt still over. */
+  | "receipts"
+  /** Messages already sent were cut to fit. */
+  | "clipped"
+  /** The window was reloaded from the log. */
+  | "reloaded";
+
+/** Why a call's prompt costs what it does, logged with its response (`window`) so cache misses can be counted by cause. */
+export type FitReport = {
+  /** No call of this agent went out in the CACHE_WARM_MS before this one, in this process: nothing of its transcript is cached. */
+  cold: boolean;
+  /** What changed in place since the previous call; empty when the prompt only grew. */
+  changed: WindowChange[];
+  /** The prompt's tokens as the window counts them. */
+  estimate: number;
+  /** Tokens past `limit - margin` that nothing left could shrink; 0 when it fits. */
+  over: number;
+};
+
+/** What a call sends: the system and tools the window chose (see fit), the fitted messages, and the report. */
+export type Fitted = Pick<DwarChatRequest, "system" | "tools" | "messages"> & { report: FitReport };
+
+/** The system and tools last sent, with what tells a directory change from any other. */
+type SentFixed = {
+  fixed: Pick<DwarChatRequest, "system" | "tools">;
+  /** Hash of system and tools. */
+  key: string;
+  /** Hash of system and tools with the directory left out. */
+  ownKey: string;
+  weight: Weight;
+};
 
 /** ContextWindow is one agent's rolling transcript (see the module doc). */
 export class ContextWindow {
@@ -158,32 +215,49 @@ export class ContextWindow {
   private trimmed = false;
   /** The newest message seq folded in. */
   private seenThrough = 0;
-  /** The current work's steps that a trim took out of view, for the trimmed note. */
+  /** The steps that a trim took out of view since the last compaction, for the trimmed note. */
   private trimmedActions: DwarMessage[] = [];
+  /** How many of trimmedActions belong to works that have ended: the next compaction clears them. */
+  private settledActions = 0;
   private note: { text: string; weight: Weight } | null = null;
-  private fixed: { key: string; weight: Weight } | null = null;
+  private fixed: SentFixed | null = null;
   private sent: Sent | null = null;
+  /** What changed in place since the last call (see FitReport). */
+  private changed = new Set<WindowChange>();
   /** When the agent's last call went out; undefined before its first in this process. */
   private lastCallAt: number | undefined;
   /** Units pushed so far, and how many there were when the agent last yielded. */
   private pushes = 0;
   private yieldedAt: number | undefined;
-  /** Turns in a row that ran out of output room while thinking. */
-  private cappedStreak = 0;
 
   constructor(private readonly limits: WindowLimits) {}
 
-  /** load fills a fresh window with what the log holds (see context.ts loadWindow). */
+  /** load fills the window with what the log holds (see context.ts loadWindow), replacing what it held. */
   load(units: { messages: { at: Date; text: string }[]; steps: { at: Date; turn: DwarMessage; results: DwarToolResultBlock[] }[] }, olderExist: boolean, throughSeq: number): void {
     const merged: { at: Date; unit: Unit }[] = [
       ...units.messages.map((message) => ({ at: message.at, unit: messageUnit(message.text) })),
       ...units.steps.map((step) => ({ at: step.at, unit: this.settledStep(step.turn, step.results) })),
     ];
     merged.sort((a, b) => a.at.getTime() - b.at.getTime());
+    if (this.loaded) {
+      this.changed.add("reloaded");
+    }
     this.units = merged.map((entry) => entry.unit);
     this.trimmed = olderExist;
+    this.trimmedActions = [];
+    this.settledActions = 0;
     this.seenThrough = throughSeq;
     this.loaded = true;
+  }
+
+  /**
+   * needsLoad is true when the engine should (re)load the window from the log before a pass: it
+   * never was, or the cache has gone cold with no work in progress while older entries than the
+   * window holds exist, so the rewrite the next call makes anyway can refill what trims and
+   * compactions shed.
+   */
+  needsLoad(now: Date): boolean {
+    return !this.loaded || (this.trimmed && this.cold(now) && this.units.every((unit) => unit.kind !== "step" || unit.settled));
   }
 
   /** The newest message seq folded in. */
@@ -202,7 +276,7 @@ export class ContextWindow {
 
   /**
    * pushStep appends one step of the work in progress: the model turn and its results, or the note
-   * that followed a turn that called no tool. Images past WORK_IMAGES_KEPT in the work read as receipts.
+   * that followed a turn that called no tool. Images past WORK_IMAGES_KEPT read as receipts.
    */
   pushStep(turn: DwarMessage, after: { results: DwarToolResultBlock[] } | { note: string }, outputTokens: number): void {
     const unit: StepUnit = {
@@ -210,9 +284,11 @@ export class ContextWindow {
       turn,
       results: "results" in after ? after.results : [],
       note: "note" in after ? after.note : null,
+      now: null,
       outputTokens,
       thinking: true,
       settled: false,
+      compacted: false,
       receipts: new Set(),
       weight: { tokens: 0, measured: false },
     };
@@ -232,81 +308,59 @@ export class ContextWindow {
     return this.yieldedAt === this.pushes;
   }
 
-  /** noteTurn counts a turn toward the streak of capped turns, or resets it; returns the streak's length. */
-  noteTurn(capped: boolean): number {
-    this.cappedStreak = capped ? this.cappedStreak + 1 : 0;
-    return this.cappedStreak;
-  }
-
   /**
-   * settle ends the work in progress: its steps drop their thinking, a turn that called no tool goes
-   * with its note, and large or image results read as receipts (see the module doc).
+   * settle ends the work in progress: its steps are settled and leave the agent yielded. No byte
+   * already sent changes; the next rewrite compacts them (see the module doc).
    */
   settle(): void {
-    this.units = this.units.filter((unit) => unit.kind !== "step" || unit.settled || unit.results.length > 0);
     for (const unit of this.units) {
-      if (unit.kind === "step" && !unit.settled) {
+      if (unit.kind === "step") {
         unit.settled = true;
-        unit.thinking = false;
-        for (const block of unit.results) {
-          if (imageCount(block.content) > 0 || resultText(block.content).length > SETTLED_RESULT_MAX_CHARS) {
-            unit.receipts.add(block.tool_use_id);
-          }
-        }
-        this.reweigh(unit);
       }
     }
-    this.cappedStreak = 0;
-    this.trimmedActions = [];
+    this.settledActions = this.trimmedActions.length;
     this.yieldedAt = this.pushes;
   }
 
   /**
    * fit makes the prompt of `fixed` and this transcript fit under `limit - margin` before a call at
-   * `now` (see the module doc), and returns the messages to send. Throws when the newest step alone
-   * still passes it.
+   * `now` (see the module doc), and returns what the call sends with the report of why it costs
+   * what it does. It never refuses: a prompt nothing can shrink further is sent over and reported.
    */
-  fit(fixed: Fixed, now: Date): DwarMessage[] {
-    const key = createHash("sha1").update(JSON.stringify(fixed)).digest("hex");
-    if (this.fixed?.key !== key) {
-      this.fixed = { key, weight: { tokens: fixedEstimate(fixed), measured: false } };
-    }
+  fit(fixed: Fixed, now: Date): Fitted {
     const ceiling = this.limits.limitTokens - this.limits.marginTokens;
-    if (this.total() > ceiling) {
-      this.dropWorkThinking();
+    const cold = this.cold(now);
+    this.stampNow(now);
+    const offered = fixedKeys(fixed);
+    const ownChanged = this.fixed === null || this.fixed.ownKey !== offered.ownKey;
+    if (ownChanged) {
+      this.adopt(fixed, offered);
     }
-    if (this.total() > ceiling) {
-      const cold = this.lastCallAt === undefined || now.getTime() - this.lastCallAt >= CACHE_WARM_MS;
-      const target = cold ? ceiling : ceiling - this.limits.trimTokens;
-      while (this.total() > target && this.units.length > 1) {
+    if (cold || ownChanged || this.total() > ceiling) {
+      if (this.fixed!.key !== offered.key) {
+        this.adopt(fixed, offered);
+      }
+      this.compact();
+      if (this.total() > ceiling) {
+        this.dropWorkThinking();
+      }
+      while (this.total() > ceiling - this.limits.trimTokens && this.units.length > 1) {
         this.dropOldest();
       }
     }
     if (this.total() > ceiling) {
       this.dropLargestResults(ceiling);
     }
-    const total = this.total();
-    if (total > ceiling) {
-      throw new HathError(500, "internal_error", `prompt is about ${total} tokens with nothing left to trim, over the ${ceiling}-token fit`);
+    if (this.total() > ceiling) {
+      this.clipMessages(ceiling);
     }
+    const estimate = Math.round(this.total());
+    const report: FitReport = { cold, changed: [...this.changed], estimate, over: Math.max(0, estimate - ceiling) };
+    this.changed.clear();
     this.lastCallAt = now.getTime();
     const note = this.noteShown();
     this.sent = { units: [...this.units], note: note === null ? null : note.weight };
-    return this.withNow(this.view(), now);
-  }
-
-  /**
-   * withNow appends the Now line to the tail of the view when the tail is a step's tool results,
-   * so a long run reads a clock newer than its newest message. It sits after the cache mark and
-   * only on the last message, so the cached prefix is untouched.
-   */
-  private withNow(view: DwarMessage[], now: Date): DwarMessage[] {
-    const last = view[view.length - 1];
-    const tail = this.units[this.units.length - 1];
-    if (last === undefined || tail?.kind !== "step" || tail.settled || typeof last.content === "string" || last.role !== "user") {
-      return view;
-    }
-    return [...view.slice(0, -1), { ...last, content: [...last.content, { type: "text", text: nowLine(now) }] }];
+    return { system: this.fixed!.fixed.system, tools: this.fixed!.fixed.tools, messages: this.view(), report };
   }
 
   /**
@@ -334,36 +388,42 @@ export class ContextWindow {
     this.sent = null;
   }
 
+  /** cold is true when no call of the agent went out in the CACHE_WARM_MS before `now` in this process. */
+  private cold(now: Date): boolean {
+    return this.lastCallAt === undefined || now.getTime() - this.lastCallAt >= CACHE_WARM_MS;
+  }
+
+  /** adopt makes `fixed` the system and tools the window sends. */
+  private adopt(fixed: Fixed, keys: { key: string; ownKey: string }): void {
+    if (this.fixed !== null) {
+      this.changed.add("fixed");
+    }
+    this.fixed = { fixed: { system: fixed.system, tools: fixed.tools }, ...keys, weight: { tokens: fixedEstimate(fixed), measured: false } };
+  }
+
+  /**
+   * stampNow closes the newest step of the work in progress with the Now line, once: the line
+   * stays on that step until it is compacted, so later calls resend the same bytes and a long run
+   * reads a clock newer than its newest message.
+   */
+  private stampNow(now: Date): void {
+    const tail = this.units[this.units.length - 1];
+    if (tail?.kind === "step" && !tail.settled && tail.results.length > 0 && tail.now === null) {
+      tail.now = nowLine(now);
+      tail.weight = { tokens: this.estimate(tail), measured: false };
+    }
+  }
+
   /** total is the prompt's weight now: system and tools, the trimmed note, every unit. */
   private total(): number {
     const note = this.noteShown();
     return (this.fixed?.weight.tokens ?? 0) + (note?.weight.tokens ?? 0) + this.units.reduce((sum, unit) => sum + unit.weight.tokens, 0);
   }
 
-  /**
-   * view is what the call sends: the trimmed note when older entries left (or the oldest unit is a
-   * step, which cannot open a conversation), then every unit, with the one-hour cache mark on the
-   * end of what the next work will resend unchanged: the last unit before the work's first step.
-   */
+  /** view is what the call sends: the trimmed note when older entries left (or the oldest unit is a step, which cannot open a conversation), then every unit. */
   private view(): DwarMessage[] {
-    const out: DwarMessage[] = [];
     const note = this.noteShown();
-    if (note !== null) {
-      out.push({ role: "user", content: note.text });
-    }
-    const firstUnsettled = this.units.findIndex((unit) => unit.kind === "step" && !unit.settled);
-    const stableEnd = firstUnsettled === -1 ? this.units.length - 1 : firstUnsettled - 1;
-    let marked = out.length - 1;
-    this.units.forEach((unit, index) => {
-      out.push(...this.render(unit));
-      if (index === stableEnd) {
-        marked = out.length - 1;
-      }
-    });
-    if (marked >= 0) {
-      out[marked] = { ...out[marked]!, cache_breakpoint: true };
-    }
-    return out;
+    return [...(note === null ? [] : [{ role: "user" as const, content: note.text }]), ...this.units.flatMap((unit) => this.render(unit))];
   }
 
   /** noteShown is the trimmed note while the view needs one, rebuilt when its text changes. */
@@ -379,21 +439,57 @@ export class ContextWindow {
     return this.note;
   }
 
-  /** dropOldest takes the oldest unit out of view, keeping the actions of a step of the work in progress for the note. */
+  /**
+   * compact sheds what settled steps shed, at a rewrite: a turn that called no tool goes with its
+   * note, and the rest drop their thinking and Now line and show results longer than their tool
+   * keeps (or holding an image) as receipts. The trimmed note forgets the actions of ended works.
+   */
+  private compact(): void {
+    const kept = this.units.filter((unit) => unit.kind !== "step" || !unit.settled || unit.compacted || unit.results.length > 0);
+    if (this.units.some((unit) => !kept.includes(unit) && unit.weight.measured)) {
+      this.changed.add("compacted");
+    }
+    this.units = kept;
+    for (const unit of this.units) {
+      if (unit.kind !== "step" || !unit.settled || unit.compacted) {
+        continue;
+      }
+      unit.compacted = true;
+      const receipts = this.settledReceipts(unit.turn, unit.results);
+      if (unit.thinking || unit.now !== null || [...receipts].some((id) => !unit.receipts.has(id))) {
+        unit.thinking = false;
+        unit.now = null;
+        unit.receipts = new Set([...unit.receipts, ...receipts]);
+        this.reweigh(unit, "compacted");
+      }
+    }
+    if (this.settledActions > 0) {
+      this.trimmedActions.splice(0, this.settledActions);
+      this.settledActions = 0;
+      if (this.trimmed) {
+        this.changed.add("compacted");
+      }
+    }
+  }
+
+  /** dropOldest takes the oldest unit out of view, keeping the actions of a step not yet compacted for the note. */
   private dropOldest(): void {
     const unit = this.units.shift()!;
-    if (unit.kind === "step" && !unit.settled) {
+    if (unit.kind === "step" && !unit.compacted) {
       this.trimmedActions.push(...this.render(unit));
+    }
+    if (unit.weight.measured) {
+      this.changed.add("trimmed");
     }
     this.trimmed = true;
   }
 
-  /** dropWorkThinking drops the thinking of every step of the work in progress but the newest, which the provider needs to continue its tool loop. */
+  /** dropWorkThinking drops the thinking of every step but the newest, which the provider needs to continue its tool loop. */
   private dropWorkThinking(): void {
     const steps = this.units.filter((unit): unit is StepUnit => unit.kind === "step" && unit.thinking);
     for (const unit of steps.slice(0, -1)) {
       unit.thinking = false;
-      this.reweigh(unit);
+      this.reweigh(unit, "thinking");
     }
   }
 
@@ -408,14 +504,41 @@ export class ContextWindow {
         return;
       }
       unit.receipts.add(block.tool_use_id);
-      this.reweigh(unit);
+      this.reweigh(unit, "receipts");
     }
   }
 
-  /** clearOldImages shows the work's oldest images as receipts once it holds more than WORK_IMAGES_KEPT; the newest step keeps its own. */
+  /**
+   * clipMessages cuts the largest messages, biggest first, until the prompt fits `ceiling`: each
+   * keeps its label line and as much of its opening as fits, then CUT_NOTE. The message itself is
+   * unchanged in the log, where get_messages reads it.
+   */
+  private clipMessages(ceiling: number): void {
+    const messages = this.units.filter((unit): unit is MessageUnit => unit.kind === "message");
+    messages.sort((a, b) => b.weight.tokens - a.weight.tokens);
+    for (const unit of messages) {
+      const over = this.total() - ceiling;
+      if (over <= 0) {
+        return;
+      }
+      const label = unit.text.split("\n", 1)[0]!;
+      const room = Math.floor((unit.weight.tokens - over) * PROSE_CHARS_PER_TOKEN) - CUT_NOTE.length - 2;
+      const head = unit.text.slice(0, Math.max(label.length, room));
+      if (head.length + CUT_NOTE.length + 1 >= unit.text.length) {
+        continue;
+      }
+      if (unit.weight.measured) {
+        this.changed.add("clipped");
+      }
+      unit.text = `${head}\n${CUT_NOTE}`;
+      unit.weight = { tokens: Math.ceil(unit.text.length / PROSE_CHARS_PER_TOKEN), measured: false };
+    }
+  }
+
+  /** clearOldImages shows the oldest images of steps not yet compacted as receipts once they hold more than WORK_IMAGES_KEPT; the newest step keeps its own. */
   private clearOldImages(): void {
     const live = this.units.flatMap((unit) =>
-      unit.kind === "step" && !unit.settled
+      unit.kind === "step" && !unit.compacted
         ? unit.results.filter((block) => imageCount(block.content) > 0 && !unit.receipts.has(block.tool_use_id)).map((block) => ({ unit, block }))
         : [],
     );
@@ -426,29 +549,44 @@ export class ContextWindow {
       }
       unit.receipts.add(block.tool_use_id);
       shown -= imageCount(block.content);
-      this.reweigh(unit);
+      this.reweigh(unit, "receipts");
     }
   }
 
-  /** settledStep is a step loaded from the log: already settled. */
+  /** settledReceipts is the tool_use ids of `results` a compacted step shows as receipts: longer than their tool keeps, or holding an image. */
+  private settledReceipts(turn: DwarMessage, results: DwarToolResultBlock[]): Set<string> {
+    const names = new Map(typeof turn.content === "string" ? [] : turn.content.flatMap((block) => (block.type === "tool_use" ? [[block.id, block.name] as const] : [])));
+    return new Set(
+      results
+        .filter((block) => imageCount(block.content) > 0 || resultText(block.content).length > this.limits.settledResultChars(names.get(block.tool_use_id) ?? ""))
+        .map((block) => block.tool_use_id),
+    );
+  }
+
+  /** settledStep is a step loaded from the log: already settled and compacted. */
   private settledStep(turn: DwarMessage, results: DwarToolResultBlock[]): StepUnit {
     const unit: StepUnit = {
       kind: "step",
       turn,
       results,
       note: null,
+      now: null,
       outputTokens: null,
       thinking: false,
       settled: true,
-      receipts: new Set(results.filter((block) => resultText(block.content).length > SETTLED_RESULT_MAX_CHARS).map((block) => block.tool_use_id)),
+      compacted: true,
+      receipts: this.settledReceipts(turn, results),
       weight: { tokens: 0, measured: false },
     };
     unit.weight.tokens = this.estimate(unit);
     return unit;
   }
 
-  /** reweigh marks a step whose rendering changed as unmeasured, at its new estimate. */
-  private reweigh(unit: StepUnit): void {
+  /** reweigh marks a step whose rendering changed as unmeasured, at its new estimate; a step already sent records `change`. */
+  private reweigh(unit: StepUnit, change: WindowChange): void {
+    if (unit.weight.measured) {
+      this.changed.add(change);
+    }
     unit.weight = { tokens: this.estimate(unit), measured: false };
   }
 
@@ -485,7 +623,7 @@ export class ContextWindow {
     const results = unit.results.map((block) =>
       unit.receipts.has(block.tool_use_id) ? { ...block, content: this.receiptOf(block, calls.get(block.tool_use_id)) } : block,
     );
-    return [turn, { role: "user", content: results }];
+    return [turn, { role: "user", content: unit.now === null ? results : [...results, { type: "text", text: unit.now }] }];
   }
 
   /** receiptOf is what a result reads as once it is not shown whole. */
@@ -570,6 +708,13 @@ function imageCount(content: DwarToolResultBlock["content"]): number {
 function fixedEstimate(fixed: Fixed): number {
   const system = typeof fixed.system === "string" ? fixed.system.length : fixed.system.reduce((sum, block) => sum + block.text.length, 0);
   return Math.ceil(system / PROSE_CHARS_PER_TOKEN) + Math.ceil(JSON.stringify(fixed.tools).length / DATA_CHARS_PER_TOKEN);
+}
+
+/** fixedKeys hashes the system and tools whole, and with the directory left out, so fit can tell a directory change from any other. */
+function fixedKeys(fixed: Fixed): { key: string; ownKey: string } {
+  const hash = (value: unknown) => createHash("sha1").update(JSON.stringify(value)).digest("hex");
+  const own = typeof fixed.system === "string" ? fixed.system.replace(fixed.directory, "") : fixed.system.map((block) => ({ ...block, text: block.text.replace(fixed.directory, "") }));
+  return { key: hash([fixed.system, fixed.tools]), ownKey: hash([own, fixed.tools]) };
 }
 
 /** withoutThinking returns `message` with its thinking blocks removed. */

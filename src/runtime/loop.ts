@@ -3,14 +3,14 @@
  * since the last one, makes one model call and runs the tools it asked for.
  */
 
-import type { DwarChatRequest, DwarChatResponse, DwarToolUseBlock } from "../types/domain.js";
+import type { DwarChatResponse, DwarToolUseBlock } from "../types/domain.js";
 import { INGEST_MEMORY, SEND_MESSAGE } from "../types/domain.js";
 import { editFile, writeFile } from "../tools/files/files.js";
 import { cancelReminder, setReminder } from "../tools/hath/reminders.js";
 import type { ToolExecResult } from "../tools/shared.js";
 import { steerBrowser, steerTerminal, stopTask } from "../tools/helper/tasks.js";
 import type { Interrupts } from "./interrupts.js";
-import { callModel, prepareStep, runStep, stepRequest, type StepDeps } from "./step.js";
+import { callModel, prepareStep, runStep, stepRequest, type StepDeps, type StepRequest } from "./step.js";
 
 /** What the loop needs beside the step deps. */
 export type AgentLoopDeps = StepDeps & {
@@ -81,13 +81,13 @@ export async function runAgentLoop(deps: AgentLoopDeps): Promise<void> {
  */
 async function callUnlessPreempted(
   deps: AgentLoopDeps,
-  request: DwarChatRequest,
+  step: StepRequest,
   signal: AbortSignal,
 ): Promise<DwarChatResponse | null> {
   if (signal.aborted) {
     return null;
   }
-  const call = callModel(deps, request, signal);
+  const call = callModel(deps, step, signal);
   const aborted = new Promise<null>((resolve) => {
     signal.addEventListener("abort", () => resolve(null), { once: true });
   });

@@ -56,7 +56,7 @@ const message = {
     { type: "tool_use", id: "tu_1", name: "web_fetch", input: { urls: ["https://piazza.com"] } },
   ],
   stop_reason: "tool_use",
-  usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 },
+  usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4, ephemeral_5m_input_tokens: 4, ephemeral_1h_input_tokens: 0 },
 };
 
 const sse = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;

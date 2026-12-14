@@ -1,6 +1,7 @@
 import type { DwarTool } from "../types/domain.js";
 import { GET_AGENT, READ_FILE, SPAWN_AGENT } from "../types/domain.js";
 import { allTools, findTool } from "../tools/registry.js";
+import { SETTLED_RESULT_MAX_CHARS } from "./window.js";
 import { asDwarTool, type ToolDefinition } from "../tools/types.js";
 import { ingestMemoryTool, recallMemoryTool } from "./memory.js";
 import { manageAgentTool, modifyAgentPromptTool } from "./modify.js";
@@ -53,4 +54,9 @@ export function agentTools(): DwarTool[] {
 /** routerTools is every tool the router holds. */
 export function routerTools(): DwarTool[] {
   return [routerSendMessageTool, listAgentsTool, recallMemoryTool, ...routerRegistryTools().map(asDwarTool), yieldTool];
+}
+
+/** settledResultChars is how many characters of a result of tool `name` stay in view once compacted: what its definition declares, else SETTLED_RESULT_MAX_CHARS. */
+export function settledResultChars(name: string): number {
+  return findTool(name)?.settledResultChars ?? SETTLED_RESULT_MAX_CHARS;
 }

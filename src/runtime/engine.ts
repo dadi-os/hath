@@ -37,7 +37,8 @@ import { ToolDebounce } from "./tool-debounce.js";
 import { executeTool, type ToolContext, type ToolExecResult } from "./tools.js";
 import type { ToolCallerKind } from "../tools/shared.js";
 import { TranscriptStore } from "./transcript.js";
-import { ContextWindow, ContextWindows, type WindowLimits } from "./window.js";
+import { ContextWindow, ContextWindows, type FitReport, type WindowLimits } from "./window.js";
+import { settledResultChars } from "./tool-set.js";
 import { ROUTER_KEY } from "./router.js";
 import { callModel, prepareStep, runStep, stepRequest, type StepDeps } from "./step.js";
 import { SEND_MESSAGE } from "../types/domain.js";
@@ -129,6 +130,7 @@ export function createRuntime(opts: {
     marginTokens: opts.config.runtime.prompt_margin_tokens,
     trimTokens: opts.config.runtime.prompt_trim_tokens,
     filesDir: opts.config.files.dir,
+    settledResultChars,
   };
   const windows = new ContextWindows(limits);
   const active = new Map<string, Busy>();
@@ -331,7 +333,7 @@ export function createRuntime(opts: {
         return;
       }
       const window = windows.get(agentId);
-      if (!window.loaded) {
+      if (window.needsLoad(new Date())) {
         await loadWindow(opts.db, transcript, window, agentId, limits.limitTokens);
       }
       await runAgentLoop(loopDeps(agentId, window));
@@ -390,14 +392,14 @@ export function createRuntime(opts: {
         work.touch(agentId);
       }
     };
-    const logResponse = (response: DwarChatResponse) =>
-      write("response", { provider: response.provider, stop_reason: response.stop_reason, content: response.content, usage: response.usage });
+    const logResponse = (response: DwarChatResponse, window: FitReport) =>
+      write("response", { provider: response.provider, stop_reason: response.stop_reason, content: response.content, usage: response.usage, window });
     const logAborted = () =>
       write("response", {
         stop_reason: "aborted",
         aborted: true,
         content: [],
-        usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+        usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
       });
     const logToolResult = (call: DwarToolUseBlock, result: ToolExecResult) =>
       write("tool_result", { tool_use_id: call.id, name: call.name, content: result.content, is_error: result.isError, ...result.audit });

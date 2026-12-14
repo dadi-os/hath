@@ -12,7 +12,7 @@ import { INGEST_MEMORY, YIELD } from "../types/domain.js";
 import { mergeIngests } from "./memory.js";
 import type { AssembledContext } from "./context.js";
 import type { ToolExecResult } from "./tools.js";
-import { CAPPED_TURN, CAPPED_TURNS_MAX, CONTINUE_TURN, type ContextWindow } from "./window.js";
+import { CAPPED_TURN, CONTINUE_TURN, type ContextWindow, type FitReport } from "./window.js";
 
 const TERMINATED = "stopped";
 
@@ -31,8 +31,8 @@ export type StepDeps = {
   /** The Dwar chat call; the signal aborts the request in flight. */
   call: (request: DwarChatRequest, signal?: AbortSignal) => Promise<DwarChatResponse>;
   executeTool: (call: DwarToolUseBlock) => Promise<ToolExecResult>;
-  /** Writes the `response` log row; runs before the turn's tools. */
-  logResponse: (response: DwarChatResponse) => Promise<void>;
+  /** Writes the `response` log row, with the fit report of the request it answers; runs before the turn's tools. */
+  logResponse: (response: DwarChatResponse, window: FitReport) => Promise<void>;
   /** Writes the `tool_result` log row with the tool's name. */
   logToolResult: (call: DwarToolUseBlock, result: ToolExecResult) => Promise<void>;
 };
@@ -45,13 +45,15 @@ export async function prepareStep(deps: StepDeps): Promise<AssembledContext> {
   return assembled;
 }
 
-/** The request a step sends: the system, the tools, and the window fitted under the prompt limit (see window.ts). */
-export function stepRequest(deps: StepDeps, assembled: AssembledContext): DwarChatRequest {
+/** A step's request and the window's report of why its prompt costs what it does. */
+export type StepRequest = { request: DwarChatRequest; window: FitReport };
+
+/** The request a step sends: the window fitted under the prompt limit with the system and tools it chose (see window.ts fit). */
+export function stepRequest(deps: StepDeps, assembled: AssembledContext): StepRequest {
+  const fitted = deps.window.fit(assembled, new Date());
   return {
-    system: assembled.system,
-    messages: deps.window.fit(assembled, new Date()),
-    tools: assembled.tools,
-    tool_choice: deps.toolChoice,
+    request: { system: fitted.system, messages: fitted.messages, tools: fitted.tools, tool_choice: deps.toolChoice },
+    window: fitted.report,
   };
 }
 
@@ -66,15 +68,15 @@ const EMPTY_TURN_RETRIES = 1;
  */
 export async function callModel(
   deps: StepDeps,
-  request: DwarChatRequest,
+  step: StepRequest,
   signal?: AbortSignal,
 ): Promise<DwarChatResponse | null> {
   for (let attempt = 0; ; attempt += 1) {
-    const response = await deps.call(request, signal);
+    const response = await deps.call(step.request, signal);
     if (signal?.aborted === true) {
       return null;
     }
-    await deps.logResponse(response);
+    await deps.logResponse(response, step.window);
     if (response.content.length > 0 || response.stop_reason === "error" || attempt >= EMPTY_TURN_RETRIES) {
       return response;
     }
@@ -83,8 +85,9 @@ export async function callModel(
 
 /**
  * runStep records one model turn and its tool results in the window, with what the call
- * measured (see ContextWindow.measure). A turn with no tool call is followed by a continue note,
- * so the agent keeps going; only yield (or a stop) ends it. An empty turn fails the pass. Returns
+ * measured (see ContextWindow.measure). A turn with no tool call is followed by a continue note
+ * (CAPPED_TURN when it ran out of output room), so the agent keeps going however often that
+ * happens; only yield (or a stop) ends it. An empty turn fails the pass. Returns
  * true when the pass should exit.
  */
 export async function runStep(
@@ -99,14 +102,6 @@ export async function runStep(
     (block): block is DwarToolUseBlock => block.type === "tool_use",
   );
 
-  const capped = deps.window.noteTurn(uses.length === 0 && response.stop_reason === "max_tokens");
-  if (capped >= CAPPED_TURNS_MAX) {
-    throw new HathError(
-      502,
-      "dwar",
-      `model ran out of output room while thinking ${capped} turns in a row without acting`,
-    );
-  }
   if (uses.length === 0) {
     if (response.stop_reason === "error") {
       throw new HathError(502, "dwar", "model stopped with an error and no tool call");
@@ -114,7 +109,7 @@ export async function runStep(
     if (response.content.length === 0) {
       throw new HathError(502, "dwar", "model returned an empty turn");
     }
-    deps.window.pushStep(assistant, { note: capped > 0 ? CAPPED_TURN : CONTINUE_TURN }, outputTokens);
+    deps.window.pushStep(assistant, { note: response.stop_reason === "max_tokens" ? CAPPED_TURN : CONTINUE_TURN }, outputTokens);
     return false;
   }
 

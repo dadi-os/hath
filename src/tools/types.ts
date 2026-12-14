@@ -13,6 +13,12 @@ export type ToolDefinition<T = unknown> = {
   /** JSON Schema shown to the model. Hand-written for now; see note below. */
   inputSchema: Record<string, unknown>;
   handler: (ctx: ToolContext, input: T) => Promise<ToolExecResult>;
+  /**
+   * How many characters of a result stay in view once the work that called the tool has settled
+   * and the agent's prompt is next rewritten; a longer result then reads as its receipt, which
+   * names the file it was saved to (see runtime/window.ts). Unset: SETTLED_RESULT_MAX_CHARS.
+   */
+  settledResultChars?: number;
 };
 
 /** Identity helper that types a tool definition by its zod input. */

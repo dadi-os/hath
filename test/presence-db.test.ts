@@ -109,7 +109,7 @@ test("a running agent is working with its step in flight, and agent_presence fol
     provider: "anthropic",
     content: [{ type: "tool_use", id: "r1", name: "read_file", input: { path: "/var/home/dadi/notes.md" } }],
     stop_reason: "tool_use",
-    usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
   });
   await runtime.waitUntilIdle();
   await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -138,7 +138,7 @@ test("a step's streamed thinking goes out as agent_thought and reads whole from 
             { type: "tool_use", id: "y1", name: "yield", input: {} },
           ],
           stop_reason: "tool_use",
-          usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
         };
       },
     }),

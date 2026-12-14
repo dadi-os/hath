@@ -224,9 +224,6 @@ export type DwarMessage = {
   /** Which provider produced an assistant turn; Dwar replays its own
    * provider's turns verbatim and translates the other's. */
   provider?: DwarProvider;
-  /** Ends the prefix the agent's next call resends unchanged (see runtime/window.ts);
-   * Dwar keeps a one-hour provider cache entry there. At most one per request. */
-  cache_breakpoint?: boolean;
 };
 
 export type DwarTool = {
@@ -260,6 +257,10 @@ export type DwarUsage = {
   output_tokens: number;
   cache_read_input_tokens: number;
   cache_creation_input_tokens: number;
+  /** The part of cache_creation_input_tokens written to five-minute entries (the newest message). */
+  ephemeral_5m_input_tokens: number;
+  /** The part written to one-hour entries (the cached system blocks), billed at twice the five-minute rate. */
+  ephemeral_1h_input_tokens: number;
 };
 
 /** The weekdays a recurring reminder runs on. */

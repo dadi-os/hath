@@ -38,6 +38,8 @@ const usageSchema = z.object({
   output_tokens: z.number(),
   cache_read_input_tokens: z.number(),
   cache_creation_input_tokens: z.number(),
+  ephemeral_5m_input_tokens: z.number(),
+  ephemeral_1h_input_tokens: z.number(),
 });
 
 const chatResponseSchema = z.object({

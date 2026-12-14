@@ -8,7 +8,7 @@ import type { AgentIcon } from "../src/agent-icon.js";
 import type { DwarChatRequest, DwarChatResponse, HelperLogEntry } from "../src/types/domain.js";
 import type { DwarClient, DwarStreamHooks } from "../src/dwar/client.js";
 import { Interrupts } from "../src/runtime/interrupts.js";
-import type { WindowLimits } from "../src/runtime/window.js";
+import { SETTLED_RESULT_MAX_CHARS, type WindowLimits } from "../src/runtime/window.js";
 import type {
   ControlRequest,
   GharClient,
@@ -46,7 +46,7 @@ export function testConfig(): Config {
 }
 
 /** Window limits no test window reaches, for tests that are not about fitting the prompt. */
-export const roomyLimits: WindowLimits = { limitTokens: 10_000_000, marginTokens: 0, trimTokens: 0, filesDir: "/files" };
+export const roomyLimits: WindowLimits = { limitTokens: 10_000_000, marginTokens: 0, trimTokens: 0, filesDir: "/files", settledResultChars: () => SETTLED_RESULT_MAX_CHARS };
 
 export const silentLog = {
   error() {},
@@ -58,7 +58,7 @@ const usage = {
   input_tokens: 1,
   output_tokens: 1,
   cache_read_input_tokens: 0,
-  cache_creation_input_tokens: 0,
+  cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0,
 };
 
 /** A turn with no tool call. In the loop it continues unless it is taken as the answer. */

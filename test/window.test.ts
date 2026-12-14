@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DwarMessage, DwarToolResultBlock } from "../src/types/domain.js";
-import { ContextWindow, messageText, nowLine, RECEIPT_PREFIX, SETTLED_RESULT_MAX_CHARS, TRIMMED_TURN, type WindowLimits } from "../src/runtime/window.js";
+import { CAPPED_TURN, CONTINUE_TURN, ContextWindow, messageText, nowLine, RECEIPT_PREFIX, SETTLED_RESULT_MAX_CHARS, TRIMMED_TURN, type WindowLimits } from "../src/runtime/window.js";
 
-const limits: WindowLimits = { limitTokens: 20_000, marginTokens: 1_000, trimTokens: 3_000, filesDir: "/files" };
+/** read_file keeps 100 characters once settled; every other tool the default. */
+const limits: WindowLimits = {
+  limitTokens: 20_000,
+  marginTokens: 1_000,
+  trimTokens: 3_000,
+  filesDir: "/files",
+  settledResultChars: (name) => (name === "read_file" ? 100 : SETTLED_RESULT_MAX_CHARS),
+};
 const ceiling = limits.limitTokens - limits.marginTokens;
-const fixed = { system: [{ type: "text" as const, text: "s".repeat(2_300) }], tools: [] };
+const fixed = { system: [{ type: "text" as const, text: "s".repeat(2_300) }], tools: [], directory: "" };
+const usage = (read: number, written: number) => ({ input_tokens: 0, output_tokens: 1, cache_read_input_tokens: read, cache_creation_input_tokens: written, ephemeral_5m_input_tokens: written, ephemeral_1h_input_tokens: 0 });
 const now = new Date("2026-12-01T12:00:00Z");
 const later = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
 
@@ -51,6 +59,15 @@ function pairsWhole(view: DwarMessage[]): void {
   });
 }
 
+
+/** JSON of each message, to compare views byte for byte. */
+const bytes = (messages: DwarMessage[]) => messages.map((message) => JSON.stringify(message));
+
+/** True when `earlier` is a prefix of `later`: nothing the earlier call sent changed. */
+function grewOnly(earlier: DwarMessage[], later: DwarMessage[]): boolean {
+  return bytes(earlier).every((message, index) => bytes(later)[index] === message);
+}
+
 test("fit never sends more than limit - margin, over transcripts of every mix, and never splits a call from its result", () => {
   let seed = 7;
   const random = () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
@@ -65,39 +82,35 @@ test("fit never sends more than limit - margin, over transcripts of every mix, a
       if (random() < 0.1) {
         window.settle();
       }
-      const view = window.fit(fixed, later(i));
+      const { messages, report } = window.fit(fixed, later(random() < 0.1 ? i + 10 : i * 0.1));
       assert.ok(total(window) <= ceiling, `trial ${trial} step ${i}: ${total(window)} over ${ceiling}`);
-      pairsWhole(view);
-      assert.equal(view[0]!.role, "user", "the view opens on a user turn");
+      assert.equal(report.over, 0);
+      pairsWhole(messages);
+      assert.equal(messages[0]!.role, "user", "the view opens on a user turn");
     }
   }
 });
 
-test("a warm trim drops down to limit - margin - trim in one jump; a cold one only as far as it must", () => {
-  for (const [gap, cold] of [[1, false], [60, true]] as const) {
+test("every rewrite, a warm jump or a cold call, lands at limit - margin - trim", () => {
+  for (const gap of [1, 60]) {
     const window = fresh();
     window.fit(fixed, now);
     while (total(window) <= ceiling) {
       window.pushMessages(["m".repeat(2_300)], 0);
     }
-    window.fit(fixed, later(gap));
-    const after = total(window);
-    if (cold) {
-      assert.ok(after > ceiling - limits.trimTokens && after <= ceiling, `cold: ${after}`);
-    } else {
-      assert.ok(after <= ceiling - limits.trimTokens, `warm: ${after}`);
-    }
+    const { report } = window.fit(fixed, later(gap));
+    assert.ok(total(window) <= ceiling - limits.trimTokens, `gap ${gap}: ${total(window)}`);
+    assert.equal(report.cold, gap >= 5);
   }
 });
 
-test("a trimmed view opens with the trimmed note, which lists the unsettled steps that left it", () => {
+test("a trimmed view opens with the trimmed note, which lists the steps that left it", () => {
   const window = fresh();
   step(window, 18_000, { name: "steer_browser", input: { message: "open D2L and read HW3 due date" } });
   for (let i = 0; i < 6; i += 1) {
     step(window, 9_000);
   }
-  const view = window.fit(fixed, now);
-  const note = view[0]!.content as string;
+  const note = window.fit(fixed, now).messages[0]!.content as string;
   assert.ok(note.startsWith(TRIMMED_TURN));
   assert.match(note, /never redo one/);
   assert.match(note, /steer_browser .*read HW3 due date/);
@@ -107,50 +120,120 @@ test("a single result too large for the prompt shows as its receipt, and the cal
   const window = fresh();
   window.pushMessages(["[From: Ankur · now]\nread the whole site"], 1);
   const id = step(window, 80_000);
-  const view = window.fit(fixed, now);
+  const { messages } = window.fit(fixed, now);
   assert.ok(total(window) <= ceiling);
-  const results = view.at(-1)!.content as DwarToolResultBlock[];
+  const results = messages.at(-1)!.content as DwarToolResultBlock[];
   assert.ok(String(results[0]!.content).startsWith(RECEIPT_PREFIX));
   assert.match(String(results[0]!.content), new RegExp(`/files/results/${id}\\.txt`));
-  pairsWhole(view);
+  pairsWhole(messages);
 });
 
-test("the cache mark sits on the last entry before the first unsettled step, or on the newest entry when all are settled", () => {
+test("between rewrites the prompt only grows: steps keep their thinking and Now line, and a settled work changes no byte", () => {
   const window = fresh();
-  window.pushMessages(["one", "two"], 2);
-  let view = window.fit(fixed, now);
-  assert.deepEqual(view.map((m) => m.cache_breakpoint === true), [false, true]);
-  step(window, 10);
-  step(window, 10);
-  view = window.fit(fixed, now);
-  assert.deepEqual(view.map((m) => m.cache_breakpoint === true), [false, true, false, false, false, false]);
+  window.pushMessages(["[From: Ankur · now]\ncheck the syllabus"], 1);
+  const calls = [window.fit(fixed, now)];
+  step(window, 100, { thinking: "first look" });
+  calls.push(window.fit(fixed, later(0.1)));
+  window.pushStep({ role: "assistant", content: [{ type: "thinking", thinking: "nothing to call", signature: "sig" }, { type: "text", text: "thinking aloud" }] }, { note: CONTINUE_TURN }, 5);
+  calls.push(window.fit(fixed, later(0.2)));
+  step(window, 100, { thinking: "second look" });
+  window.settle();
+  window.pushMessages(["[From: Ankur · now]\nand the exam?"], 2);
+  calls.push(window.fit(fixed, later(3)));
+  for (let i = 1; i < calls.length; i += 1) {
+    assert.ok(grewOnly(calls[i - 1]!.messages, calls[i]!.messages), `call ${i} rewrote what call ${i - 1} sent`);
+    assert.deepEqual(calls[i]!.report.changed, []);
+    assert.equal(calls[i]!.report.cold, false);
+  }
+  assert.match(JSON.stringify(calls.at(-1)!.messages), /first look[\s\S]*\[Now: [\s\S]*thinking aloud[\s\S]*second look/);
 });
 
-test("settle drops thinking, text-only steps and large results, and leaves the agent yielded", () => {
+test("the next rewrite compacts settled steps: thinking, Now lines, text-only turns, and results longer than their tool keeps", () => {
   const window = fresh();
+  window.pushMessages(["[From: Ankur · now]\nread it"], 1);
+  window.fit(fixed, now);
+  window.measure(usage(0, 1_000));
   step(window, 10, { thinking: "private" });
-  step(window, SETTLED_RESULT_MAX_CHARS + 10);
-  window.pushStep({ role: "assistant", content: [{ type: "text", text: "said to no one" }] }, { note: "[continue] …" }, 5);
+  window.fit(fixed, later(0.1));
+  window.measure(usage(1_000, 100));
+  step(window, 200, { name: "read_file", input: { path: "/home/notes.md" } });
+  step(window, 200);
+  window.pushStep({ role: "assistant", content: [{ type: "text", text: "said to no one" }] }, { note: CAPPED_TURN }, 5);
   window.settle();
   assert.equal(window.unchangedSinceYield(), true);
-  const sent = JSON.stringify(window.fit(fixed, now));
+  window.pushMessages(["[From: Ankur · now]\nthanks"], 2);
+  const { messages, report } = window.fit(fixed, later(30));
+  const sent = JSON.stringify(messages);
   assert.ok(!sent.includes("private"));
   assert.ok(!sent.includes("said to no one"));
-  assert.ok(sent.includes(RECEIPT_PREFIX));
+  assert.ok(!sent.includes("[Now:"));
+  assert.match(sent, /\[too large\] read_file \{\\"path\\":\\"\/home\/notes\.md\\"\} · \d+ chars/, "read_file keeps 100 characters");
+  assert.equal((sent.match(/\[too large\]/g) ?? []).length, 1, "web_fetch keeps the default");
+  assert.deepEqual(report, { ...report, cold: true, changed: ["compacted"] });
+});
+
+test("a directory change waits for the next rewrite; a change to the agent's own system part goes out at once", () => {
+  const system = (directory: string, charter: string) => ({
+    system: [{ type: "text" as const, text: `doctrine\n\n${directory}`, cache: true }, { type: "text" as const, text: charter, cache: true }],
+    tools: [],
+    directory,
+  });
+  const window = fresh();
+  window.pushMessages(["[From: Ankur · now]\nhi"], 1);
+  window.fit(system("- a", "charter"), now);
+  step(window, 10);
+  const warm = window.fit(system("- a\n- b", "charter"), later(1));
+  assert.match(JSON.stringify(warm.system), /- a"/, "the old directory stays while warm");
+  assert.deepEqual(warm.report.changed, []);
+  const own = window.fit(system("- a\n- b", "new charter"), later(2));
+  assert.match(JSON.stringify(own.system), /- a\\n- b[\s\S]*new charter/);
+  assert.deepEqual(own.report.changed, ["fixed"]);
+  const cold = window.fit(system("- a\n- b\n- c", "new charter"), later(20));
+  assert.match(JSON.stringify(cold.system), /- c/, "a cold call is a rewrite and takes the newest directory");
+});
+
+test("fit never refuses: a message alone over the limit is cut to fit, and a prompt nothing can shrink is sent and reported", () => {
+  const window = fresh();
+  window.pushMessages([`[From: Ankur · now]\n${"p".repeat(200_000)}`], 1);
+  const { messages, report } = window.fit(fixed, now);
+  assert.ok(total(window) <= ceiling);
+  assert.match(messages.at(-1)!.content as string, /^\[From: Ankur · now\]\np+\n\[cut\] .*get_messages/);
+  assert.equal(report.over, 0);
+  const huge = { system: [{ type: "text" as const, text: "s".repeat(60_000) }], tools: [], directory: "" };
+  const over = fresh();
+  over.pushMessages(["[From: Ankur · now]\nhi"], 1);
+  const sent = over.fit(huge, now);
+  assert.ok(sent.report.over > 0, "the over is reported");
+  assert.equal(sent.messages.length, 1);
+});
+
+test("a cold window with older entries in the log and no work in progress asks to be reloaded", () => {
+  const window = new ContextWindow(limits);
+  assert.equal(window.needsLoad(now), true, "never loaded");
+  window.load({ messages: [{ at: now, text: "[From: Ankur · now]\nold" }], steps: [] }, true, 1);
+  window.pushMessages(["[From: Ankur · now]\nnew"], 2);
+  window.fit(fixed, now);
+  assert.equal(window.needsLoad(later(1)), false, "warm");
+  step(window, 10);
+  assert.equal(window.needsLoad(later(30)), false, "work in progress");
+  window.settle();
+  assert.equal(window.needsLoad(later(30)), true);
+  window.load({ messages: [], steps: [] }, true, 2);
+  assert.deepEqual(window.fit(fixed, later(30)).report.changed, ["reloaded"]);
 });
 
 test("measure makes the provider's count the prompt's weight, shared among the parts new in the call", () => {
   const window = fresh();
   window.pushMessages(["a".repeat(2_300), "b".repeat(4_600)], 2);
   window.fit(fixed, now);
-  window.measure({ input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 2_000, cache_creation_input_tokens: 900 });
+  window.measure({ ...usage(2_000, 900), input_tokens: 100 });
   assert.equal(Math.round(total(window)), 3_000);
   window.pushMessages(["c".repeat(230)], 3);
   window.fit(fixed, now);
-  window.measure({ input_tokens: 150, output_tokens: 1, cache_read_input_tokens: 3_000, cache_creation_input_tokens: 0 });
+  window.measure({ ...usage(3_000, 0), input_tokens: 150 });
   assert.equal(Math.round(total(window)), 3_150, "the new message alone takes the difference");
   window.fit(fixed, now);
-  window.measure({ input_tokens: 0, output_tokens: 1, cache_read_input_tokens: 3_100, cache_creation_input_tokens: 0 });
+  window.measure(usage(3_100, 0));
   assert.equal(Math.round(total(window)), 3_100, "with nothing new, the system and tools absorb it");
 });
 
@@ -161,16 +244,19 @@ test("each inbound message is labelled with who wrote it, or the reminder or not
   assert.match(messageText({ fromAgentId: "me", kind: "notice", reminderTitle: null, createdAt, content: "x" }), /^\[Notice from hath · /);
 });
 
-test("the Now line closes a step's tool results with the clock, and never touches the cached prefix", () => {
+test("the Now line closes a step's tool results with the clock of the call it was newest in, and stays on that step", () => {
   process.env.TZ = "America/Detroit";
   const at = new Date("2026-12-02T04:53:47Z");
   assert.equal(nowLine(at), "[Now: Tue Dec 1 2026, 11:53:47 PM EST]");
   const window = fresh();
   window.pushMessages(["[From: Ankur · 2026-12-01T23:50:00-05:00]\nsubmit it"], 1);
-  assert.doesNotMatch(JSON.stringify(window.fit(fixed, now)), /\[Now:/, "no stamp before the work's first step");
+  assert.doesNotMatch(JSON.stringify(window.fit(fixed, at).messages), /\[Now:/, "no stamp before the work's first step");
   step(window, 10);
-  const view = window.fit(fixed, at);
-  const last = view[view.length - 1]!;
+  const first = window.fit(fixed, at).messages;
+  const last = first[first.length - 1]!;
   assert.ok(typeof last.content !== "string" && last.content.some((block) => block.type === "text" && block.text === nowLine(at)));
-  assert.doesNotMatch(JSON.stringify(view.slice(0, -1)), /\[Now:/);
+  step(window, 10);
+  const next = window.fit(fixed, new Date(at.getTime() + 60_000)).messages;
+  assert.ok(grewOnly(first, next));
+  assert.equal((JSON.stringify(next).match(/\[Now:/g) ?? []).length, 2);
 });

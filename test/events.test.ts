@@ -264,7 +264,7 @@ test("GET /agents includes running and it flips true while the agent is working"
       agent: () =>
         new Promise((resolve) => {
           release = () =>
-            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 } });
         }),
     }),
     yaad: mockYaad(),
@@ -376,7 +376,7 @@ test("GET /agents lists multiple top-level workers without conflict", async () =
       agent: () =>
         new Promise((resolve) => {
           release = () =>
-            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 } });
         }),
     }),
     yaad: mockYaad(),
@@ -421,7 +421,7 @@ test("GET /agents/:id carries no tool list, since no tool is granted per agent",
       agent: () =>
         new Promise((resolve) => {
           release = () =>
-            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 } });
         }),
     }),
     yaad: mockYaad(),
@@ -478,7 +478,7 @@ test("GET /logs returns across agents; event filters; limit above cap is 422", a
       agent: () =>
         new Promise((resolve) => {
           release = () =>
-            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+            resolve({ provider: "anthropic", content: [{ type: "tool_use", id: "y", name: "yield", input: {} }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 } });
         }),
     }),
     yaad: mockYaad(),

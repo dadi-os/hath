@@ -6,7 +6,7 @@ import { HathError } from "../errors.js";
 import type { DwarChatRequest, DwarMessage, DwarProvider, DwarResponseBlock, DwarToolResultBlock } from "../types/domain.js";
 import { directoryBlock } from "./directory.js";
 import type { TranscriptStore } from "./transcript.js";
-import { messageText, messageTokens, type ContextWindow } from "./window.js";
+import { messageText, messageTokens, type ContextWindow, type Fixed } from "./window.js";
 import { agentTools, routerTools } from "./tool-set.js";
 import { loadPrompt } from "../prompts.js";
 
@@ -14,8 +14,8 @@ import { loadPrompt } from "../prompts.js";
 const ROUTER_IDENTITY =
   "You are the router: Ankur's translator into the org, not an agent. You share his identity (null), so every message you send arrives as his, and root agents are your direct children.";
 
-/** What every call of the agent's work is fitted around: its system and tools (see window.ts Fixed). */
-export type AssembledContext = Pick<DwarChatRequest, "system" | "tools">;
+/** What every call of the agent's work is fitted around: its system and tools, and the directory the system holds (see window.ts Fixed). */
+export type AssembledContext = Fixed;
 
 /**
  * hath's system for an identity.
@@ -27,13 +27,14 @@ export type AssembledContext = Pick<DwarChatRequest, "system" | "tools">;
  * depends on who reads it, so one cache entry serves all agents after the tools.
  *
  * The router's is one string: `system.md`, `router.md`, its identity line, the directory.
+ * Returns the system with the directory text it holds.
  */
 async function composeSystem(
   db: Db,
   serviceRoot: string,
   /** Null is the router. */
   agentId: string | null,
-): Promise<DwarChatRequest["system"]> {
+): Promise<{ system: DwarChatRequest["system"]; directory: string }> {
   let charter: string;
   if (agentId === null) {
     charter = loadPrompt(serviceRoot, "router.md");
@@ -55,17 +56,20 @@ async function composeSystem(
   );
 
   if (agentId === null) {
-    return [loadPrompt(serviceRoot, "system.md"), charter, ROUTER_IDENTITY, directory].join("\n\n");
+    return { system: [loadPrompt(serviceRoot, "system.md"), charter, ROUTER_IDENTITY, directory].join("\n\n"), directory };
   }
-  return [
-    { type: "text", text: [loadPrompt(serviceRoot, "system.md"), loadPrompt(serviceRoot, "agent.md"), directory].join("\n\n"), cache: true },
-    { type: "text", text: `You are \`${agentId}\`.\n\n${charter}`, cache: true },
-  ];
+  return {
+    system: [
+      { type: "text", text: [loadPrompt(serviceRoot, "system.md"), loadPrompt(serviceRoot, "agent.md"), directory].join("\n\n"), cache: true },
+      { type: "text", text: `You are \`${agentId}\`.\n\n${charter}`, cache: true },
+    ],
+    directory,
+  };
 }
 
-/** An agent's system and tools, read fresh for each call: a charter or directory change shows on its next step. */
+/** An agent's system and tools, read fresh for each call: a charter change shows on its next step, a directory change at its next rewrite (see window.ts fit). */
 export async function assembleContext(opts: { db: Db; agentId: string; serviceRoot: string }): Promise<AssembledContext> {
-  return { system: await composeSystem(opts.db, opts.serviceRoot, opts.agentId), tools: agentTools() };
+  return { ...(await composeSystem(opts.db, opts.serviceRoot, opts.agentId)), tools: agentTools() };
 }
 
 /**
@@ -74,7 +78,7 @@ export async function assembleContext(opts: { db: Db; agentId: string; serviceRo
  * org's current state reaches it only through the system and its tools.
  */
 export async function assembleRouterContext(opts: { db: Db; serviceRoot: string }): Promise<AssembledContext> {
-  return { system: await composeSystem(opts.db, opts.serviceRoot, null), tools: routerTools() };
+  return { ...(await composeSystem(opts.db, opts.serviceRoot, null)), tools: routerTools() };
 }
 
 /** routerUtterance is what Ankur said to the router as it reads it. */
@@ -89,11 +93,13 @@ export const NO_RESULT = "[no result] hath stopped before this call returned, so
 const LOAD_PAGE_ROWS = 500;
 
 /**
- * loadWindow fills an agent's window from what the log and the transcript hold, the first time
- * this process runs it: its steps, newest first until they pass `budgetTokens` (each a logged model
- * turn that called a tool, with its logged results; a call with none shows NO_RESULT), then the
- * messages addressed to it from the oldest loaded step on (all of them when every step loaded), in
- * time order. Cancelled calls and turns that called no tool are not steps.
+ * loadWindow fills an agent's window from what the log and the transcript hold, when it first runs
+ * in this process or when its cache went cold (see ContextWindow.needsLoad): its steps, newest
+ * first until they pass `budgetTokens` (each a logged model turn that called a tool, with its
+ * logged results; a call with none shows NO_RESULT), then the messages addressed to it from the
+ * oldest loaded step on (all of them when every step loaded), in time order. Cancelled calls and
+ * turns that called no tool are not steps. A reload takes messages only through those the window
+ * already folded in; newer ones join as arrivals, so the pass reads them as new.
  */
 export async function loadWindow(db: Db, transcript: TranscriptStore, window: ContextWindow, agentId: string, budgetTokens: number): Promise<void> {
   const steps: { at: Date; turn: DwarMessage; results: DwarToolResultBlock[] }[] = [];
@@ -138,7 +144,7 @@ export async function loadWindow(db: Db, transcript: TranscriptStore, window: Co
     }
     before = rows.at(-1)!.createdAt;
   }
-  const inbound = transcript.inboundAfter(agentId, 0);
+  const inbound = transcript.inboundAfter(agentId, 0).filter((row) => !window.loaded || row.seq <= window.throughSeq);
   const from = olderExist ? steps[0]!.at : undefined;
   const messages = inbound.filter((row) => from === undefined || row.createdAt >= from).map((row) => ({ at: row.createdAt, text: messageText(row) }));
   window.load({ messages, steps }, olderExist || messages.length < inbound.length, inbound.at(-1)?.seq ?? 0);

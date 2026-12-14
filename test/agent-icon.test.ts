@@ -4,7 +4,7 @@ import { AGENT_ICON_CATALOGUE_VERSION, AGENT_ICON_ERROR, AGENT_ICONS, agentIconS
 import { modifyAgentPromptTool } from "../src/runtime/modify.js";
 import { spawnAgent } from "../src/tools/hath/spawn-agent.js";
 
-const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 };
 
 test("the icon catalogue is 60 to 80 unique kebab-case keys at version 1", () => {
   assert.equal(AGENT_ICON_CATALOGUE_VERSION, 1);

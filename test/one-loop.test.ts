@@ -148,7 +148,7 @@ test("new work continues the one transcript: earlier steps replay settled, think
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "continuing-agent", systemPrompt: "agent" });
   const { runtime, dwar } = harness();
-  const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 };
   await handle.db.insert(agentLogs).values([
     {
       id: randomUUID(),
@@ -183,7 +183,7 @@ test("new work continues the one transcript: earlier steps replay settled, think
   assert.match(first, /due tonight: CSE 300 quiz at 11:59 PM/);
   assert.ok(!first.includes("private working out"));
   assert.match(JSON.stringify(sent.at(-1)), /anything else\?/);
-  assert.equal(sent.filter((message) => message.cache_breakpoint === true).length, 1, "one long-lived cache mark");
+  assert.ok(!first.includes("cache_breakpoint"), "no message mark: Dwar's five-minute entry on the newest message is the only one");
 });
 
 test("ingest_memory sends Ankur's messages the caller's work has not yet handled as source_text, and none once they are handled", async () => {
