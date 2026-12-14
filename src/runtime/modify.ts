@@ -22,7 +22,7 @@ import {
 } from "../tools/shared.js";
 import type { DwarTool } from "../types/domain.js";
 import { MANAGE_AGENT, MODIFY_AGENT_PROMPT } from "../types/domain.js";
-import { DESCRIPTION_TEMPLATE, descriptionSchema } from "./directory.js";
+import { descriptionSchema } from "./directory.js";
 
 const manageAgentInput = z
   .object({
@@ -79,7 +79,7 @@ export const manageAgentTool: DwarTool = {
 export const modifyAgentPromptTool: DwarTool = {
   name: MODIFY_AGENT_PROMPT,
   description:
-    "Edit your own system prompt or a direct child's, and/or set its agent directory entry (description), which every agent sees in its system, and/or its icon, which Ankur's apps show beside its name. Use it when your job itself changes — you are told to take on new responsibilities, organize differently, or stop doing something — so the change outlives this run. Each edit replaces exactly one occurrence of old_string with new_string; edits apply in order, each against the prompt the previous one left. If any old_string matches zero or many times nothing is saved and the tool errors with the match count — widen or narrow old_string and retry. To add a section, anchor on nearby text and repeat it in new_string; to delete, pass an empty new_string. Read the current prompt with get_agent. The change takes effect from the agent's next step.",
+    "Edit your own system prompt or a direct child's, and/or set its directory description or icon. Use it when your job itself changes (new responsibilities, a different way of working, something to stop) so the change outlives this run. Each edit replaces exactly one occurrence of old_string with new_string; edits apply in order, each against the prompt the previous one left. If any old_string matches zero or many times nothing is saved and the error gives the count: widen or narrow it and retry. To add a section, anchor on nearby text and repeat it in new_string; to delete, pass an empty new_string. Read a child's prompt with get_agent; your own is in your system prompt. The change takes effect from the agent's next step.",
   input_schema: {
     type: "object",
     additionalProperties: false,
@@ -104,9 +104,9 @@ export const modifyAgentPromptTool: DwarTool = {
       },
       description: {
         type: "string",
-        description: `The agent's directory entry, replacing the old one. ${DESCRIPTION_TEMPLATE}`,
+        description: "The agent's directory entry, replacing the old one, in the Owns / Ask for / Not for form spawn_agent describes (at most 400 characters)",
       },
-      icon: agentIconInputSchema(`The agent's icon, replacing the old one; change it only when the agent's domain changes. ${AGENT_ICON_GUIDANCE}`),
+      icon: agentIconInputSchema(`The agent's icon, replacing the old one; change it only when its domain changes. ${AGENT_ICON_GUIDANCE}`),
     },
     required: ["agent_id"],
   },

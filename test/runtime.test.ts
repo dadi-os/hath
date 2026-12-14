@@ -688,12 +688,14 @@ test("get_agent lets an agent read itself", async () => {
   assert.equal(result.isError, false, result.content);
   const body = JSON.parse(result.content) as {
     name: string;
-    system_prompt: string;
+    system_prompt?: string;
+    charter: string;
     parent_agent_id: string | null;
     retired: boolean;
   };
   assert.equal(body.name, "self-reader");
-  assert.equal(body.system_prompt, storedPrompt);
+  assert.equal(body.system_prompt, undefined);
+  assert.match(body.charter, /system prompt/);
   assert.equal(body.parent_agent_id, null);
   assert.equal(body.retired, false);
 });
@@ -995,14 +997,13 @@ test("list_agents exact id is case-sensitive and empty on miss", async () => {
   });
   assert.equal(hit.isError, false);
   const hitBody = JSON.parse(hit.content) as {
-    agents: { id: string; name: string; parent_agent_id: string | null; parent_name: string | null; retired: boolean }[];
+    agents: { id: string; parent_agent_id?: string; description?: string | null; retired?: boolean }[];
   };
   assert.equal(hitBody.agents.length, 1);
   assert.equal(hitBody.agents[0]?.id, codingId);
-  assert.equal(hitBody.agents[0]?.name, "coding-manager");
-  assert.equal(hitBody.agents[0]?.parent_agent_id, null);
-  assert.equal(hitBody.agents[0]?.parent_name, null);
-  assert.equal(hitBody.agents[0]?.retired, false);
+  assert.equal(hitBody.agents[0]?.parent_agent_id, undefined);
+  assert.ok("description" in hitBody.agents[0]!);
+  assert.equal(hitBody.agents[0]?.retired, undefined);
 
   const missCase = await executeTool(runtime.toolContext(callerId), {
     type: "tool_use",
@@ -1071,15 +1072,15 @@ test("list_agents omits retired agents unless show_retired", async () => {
   });
   assert.equal(withRetired.isError, false);
   const retiredBody = JSON.parse(withRetired.content) as {
-    agents: { id: string; name: string; retired: boolean }[];
+    agents: { id: string; retired?: boolean; description?: string | null }[];
   };
   const retired = retiredBody.agents.find((row) => row.id === retiredId);
   assert.ok(retired);
   assert.equal(retired.retired, true);
-  assert.equal(retired.name, "retired-root");
+  assert.equal("description" in retired, false);
 });
 
-test("list_agents resolves parent_name when the parent is retired", async () => {
+test("list_agents names the parent even when it is retired", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const parentId = await insertAgent(handle.db, {
     name: "retired-parent",
@@ -1108,11 +1109,10 @@ test("list_agents resolves parent_name when the parent is retired", async () => 
   });
   assert.equal(listed.isError, false);
   const body = JSON.parse(listed.content) as {
-    agents: { id: string; parent_agent_id: string | null; parent_name: string | null }[];
+    agents: { id: string; parent_agent_id?: string }[];
   };
   assert.equal(body.agents.length, 1);
   assert.equal(body.agents[0]?.parent_agent_id, parentId);
-  assert.equal(body.agents[0]?.parent_name, "retired-parent");
 });
 
 test("list_agents visibility is global across parents", async () => {
@@ -1153,12 +1153,7 @@ test("list_agents visibility is global across parents", async () => {
   });
   assert.equal(listed.isError, false);
   const body = JSON.parse(listed.content) as {
-    agents: {
-      id: string;
-      name: string;
-      parent_agent_id: string | null;
-      parent_name: string | null;
-    }[];
+    agents: { id: string; parent_agent_id?: string }[];
   };
   const byId = new Map(body.agents.map((row) => [row.id, row]));
   assert.ok(byId.has(rootA));
@@ -1166,8 +1161,7 @@ test("list_agents visibility is global across parents", async () => {
   assert.ok(byId.has(childOfB));
   assert.ok(byId.has(nestedCaller));
   assert.equal(byId.get(childOfB)?.parent_agent_id, rootB);
-  assert.equal(byId.get(childOfB)?.parent_name, "root-b");
-  assert.equal(byId.get(nestedCaller)?.parent_name, "root-a");
+  assert.equal(byId.get(nestedCaller)?.parent_agent_id, rootA);
 });
 
 test("get_logs searches, clips long strings, and pages back with next_before", async () => {

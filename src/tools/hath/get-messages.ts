@@ -30,7 +30,7 @@ const MAX_RESULT_CHARS = 16_000;
 export const getMessages = defineTool({
   name: "get_messages",
   description:
-    "Read any agent's message history (yours by default), newest first: every message sent or received, with who it was from and to, its time and its status. It is how you find what was said (a plan, a list, an approval, a link) after it left your transcript. with keeps one conversation (another agent's id, or ankur); search keeps messages whose text contains that text; since and before (ISO times) bound them, and next_before pages back. A long message is cut to its opening (content_chars is its length). get_logs is for what you did, not what was said. include_utterances is the router's alone; an agent does not pass it. Messages Ankur sent you, or relayed through others, are in your results: quote them when you hand down work that rests on his words.",
+    "Read any agent's message history (yours by default), newest first: each message with who it was from and to, its time and status. It finds what was said (a plan, a list, an approval, a link) after it left your transcript, including Ankur's words to you or relayed through others: quote them when you hand down work that rests on them. with keeps one conversation (an agent id, or ankur); search keeps messages containing that text; since and before (ISO times) bound them, and next_before pages back. A long message is cut to its opening (content_chars is its length): narrow with search or before and a small limit to read it whole. get_logs is for what you did, not what was said. include_utterances is the router's alone.",
   input,
   inputSchema: {
     type: "object",
@@ -48,6 +48,7 @@ export const getMessages = defineTool({
     },
     required: [],
   },
+  settledResultChars: 4_000,
   async handler(ctx, parsed) {
     const targetId = parsed.agent_id ?? ctx.callerId;
     if (targetId === null) {

@@ -6,7 +6,7 @@
 
 import { createHash } from "node:crypto";
 import type { NasClient } from "../nas/client.js";
-import { FIND_FILES, READ_FILE, YIELD } from "../types/domain.js";
+import { FIND_FILES, LIST_AGENTS, READ_FILE, YIELD } from "../types/domain.js";
 
 /** The folder hath's files live in (config `files.dir`) and the Nas that writes them. */
 export type FileStore = {
@@ -28,8 +28,8 @@ export function resultPath(dir: string, toolUseId: string): string {
   return `${dir}/results/${safeName(toolUseId)}.txt`;
 }
 
-/** The tools whose results are not saved to a file when they are large: they are cheap to run again, or end the turn. */
-const UNSAVED_TOOLS = new Set<string>([READ_FILE, FIND_FILES, YIELD]);
+/** The tools whose results are not saved to a file when they are large: they are cheap to run again, or end the turn. A listing is stale once saved. */
+const UNSAVED_TOOLS = new Set<string>([READ_FILE, FIND_FILES, YIELD, LIST_AGENTS, "list_browsers", "list_terminals"]);
 
 /** savesResult is true when a large result of tool `name` is kept in a file, for read_file to reopen. */
 export function savesResult(name: string): boolean {

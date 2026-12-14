@@ -109,7 +109,7 @@ export const agentIconSchema = z.enum(AGENT_ICONS, { errorMap: () => ({ message:
 
 /** How an agent should choose, as the tools that take an icon describe it. */
 export const AGENT_ICON_GUIDANCE =
-  "The icon that names the agent's domain at a glance, from the catalogue (for a course, graduation-cap or the subject's own, such as flask or music; for money, dollar or wallet). Prefer one its siblings do not use when another fits.";
+  "Ankur's apps show it beside the name: the one that names the agent's domain at a glance (a course: graduation-cap or the subject's own, such as flask; money: dollar or wallet). Prefer one its siblings do not use.";
 
 /** The JSON Schema the model sees for an icon parameter: the catalogue as an enum. */
 export function agentIconInputSchema(description: string): Record<string, unknown> {

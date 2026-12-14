@@ -63,21 +63,21 @@ test("the steer tools need an agent identity", async () => {
   assert.equal((await steerTerminal.handler(ctx, { message: "x" })).isError, true);
 });
 
-test("list_browsers and list_terminals show their own kind with owner, purpose and idle time", async () => {
+test("list_browsers and list_terminals list the caller's own tasks, and everyone's with all", async () => {
   const nas = mockNas();
-  const { ctx } = ctxFor(nas);
+  const { ctx } = ctxFor(nas, "a1");
   await nas.startTask("browser", { agent_id: "a1", message: "portal" });
+  await nas.startTask("browser", { agent_id: "a2", message: "inbox" });
   await nas.startTask("terminal", { agent_id: "a2", message: "tests" });
   const task = nas.tasks.get("task/browser/1")!;
   nas.tasks.set(task.task, { ...task, state: "https://portal.example/", last_activity: new Date(Date.now() - 12 * 60_000).toISOString(), status: "idle" });
 
-  const browsers = JSON.parse((await listBrowsers.handler(ctx, {})).content).browsers;
-  assert.deepEqual(browsers, [
-    { id: "task/browser/1", status: "idle", owner: "a1", purpose: "portal", current: "https://portal.example/", idle_minutes: 12 },
-  ]);
-  const terminals = JSON.parse((await listTerminals.handler(ctx, {})).content).terminals;
-  assert.equal(terminals.length, 1);
-  assert.equal(terminals[0].owner, "a2");
+  const own = JSON.parse((await listBrowsers.handler(ctx, {})).content).browsers;
+  assert.deepEqual(own, [{ id: "task/browser/1", status: "idle", purpose: "portal", current: "https://portal.example/", idle_minutes: 12 }]);
+  const everyone = JSON.parse((await listBrowsers.handler(ctx, { all: true })).content).browsers as Array<{ id: string; owner: string }>;
+  assert.deepEqual(everyone.map((task) => [task.id, task.owner]), [["task/browser/1", "a1"], ["task/browser/2", "a2"]]);
+  assert.deepEqual(JSON.parse((await listTerminals.handler(ctx, {})).content).terminals, []);
+  assert.equal(JSON.parse((await listTerminals.handler(ctx, { all: true })).content).terminals[0].owner, "a2");
 });
 
 test("list_browsers shows a stopped task too, since a steer revives it", async () => {
@@ -87,7 +87,7 @@ test("list_browsers shows a stopped task too, since a steer revives it", async (
   const stopped = nas.tasks.get("task/browser/2")!;
   nas.tasks.set(stopped.task, { ...stopped, status: "stopped" });
 
-  const listed = JSON.parse((await listBrowsers.handler(ctxFor(nas).ctx, {})).content).browsers as Array<{ id: string; status: string }>;
+  const listed = JSON.parse((await listBrowsers.handler(ctxFor(nas, "a1").ctx, {})).content).browsers as Array<{ id: string; status: string }>;
   assert.deepEqual(listed.map((task) => [task.id, task.status]), [["task/browser/1", "working"], ["task/browser/2", "stopped"]]);
 });
 

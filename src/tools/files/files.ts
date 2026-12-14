@@ -52,7 +52,7 @@ const readInput = z
 /** Open a file on the box. */
 export const readFile = defineTool({
   name: READ_FILE,
-  description: `Read a file on the box by its absolute path: text, a PDF as text, or an image, which is shown to you directly to look at. It opens everything that is a file here: files you find, files helpers wrote, files a message links (box:///path is the path) and a tool result that was too large for the prompt (its receipt shows the path). Text and PDFs return ${DEFAULT_PAGE_CHARS} characters from offset (or limit, up to ${MAX_PAGE_CHARS}), the file's total length and next_offset while more remains. With pattern (a JavaScript regular expression, always case-insensitive; no (?i) flag) it returns instead the matching lines with their line numbers. Read what you need, not the whole file. Files over 10 MB and binary files other than PDFs and images are refused; find searches inside large text files. To change a file use edit_file or write_file.`,
+  description: `Read a file on the box by its absolute path: text, a PDF as text, or an image, shown to you directly. It opens files you find, files helpers wrote, files a message links (box:///path is the path) and a tool result too large for the prompt (its receipt shows the path). Text and PDFs return ${DEFAULT_PAGE_CHARS} characters from offset (or limit, up to ${MAX_PAGE_CHARS}), the total length and next_offset while more remains. With pattern (a JavaScript regular expression, always case-insensitive; no (?i) flag) it returns the matching lines with line numbers instead. Read what you need, not the whole file. Files over 10 MB and binary files other than PDFs and images are refused.`,
   input: readInput,
   inputSchema: {
     type: "object",
@@ -65,6 +65,7 @@ export const readFile = defineTool({
       pattern: { type: "string", description: "Case-insensitive regular expression: return only the matching lines, numbered" },
     },
   },
+  settledResultChars: 8_000,
   async handler(ctx, parsed) {
     try {
       return await readSource(ctx, parsed);
@@ -204,7 +205,7 @@ const findInput = z
 /** Locate files by name or by what they contain. */
 export const findFiles = defineTool({
   name: FIND_FILES,
-  description: `Find files on the box under path (default the dadi home): by name, by text inside them, or both. name is a glob matched against file names at any depth (*.md, report-*.pdf) or against paths under path when it contains a slash (notes/**/*.md); the result is paths, newest first, up to ${FIND_MAX_PATHS}. text is a regular expression searched in file contents (with name, only in the files that match it); the result is each matching file with its matching lines and line numbers, long lines clipped, up to ${FIND_MAX_MATCHES} lines. To list the files under a folder, give path with name "*". Use it to locate a file or a line, then read_file the part you need or edit_file it.`,
+  description: `Find files on the box under path (default the dadi home) by name, by text inside them, or both. name is a glob matched against file names at any depth (*.md) or, with a slash, against paths under path (notes/**/*.md); the result is paths, newest first, up to ${FIND_MAX_PATHS}. text is a regular expression searched in file contents (with name, only in the files that match it); the result is each matching file with its matching lines and numbers, up to ${FIND_MAX_MATCHES} lines. To list a folder, give path with name "*".`,
   input: findInput,
   inputSchema: {
     type: "object",
@@ -215,6 +216,7 @@ export const findFiles = defineTool({
       path: { type: "string", description: "Absolute directory to search under (default the dadi home)" },
     },
   },
+  settledResultChars: 2_000,
   async handler(ctx, parsed) {
     const cwd = parsed.path !== undefined ? { cwd: parsed.path } : {};
     if (parsed.text === undefined) {

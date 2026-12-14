@@ -202,12 +202,12 @@ const WEEKDAY_LIST = WEEKDAYS.join(", ");
 export const setReminder = defineTool({
   name: "set_reminder",
   description: [
-    "Start yourself later, once (in 10 minutes, at 6 PM, Friday at 9) or on a cadence (every weekday at 8, at three set times a day, every 20 minutes for three runs). When it fires, the note you left reaches you as a message headed with the reminder's title: write it for yourself, what to read, what to do, what done looks like.",
-    "When: in (a delay) or at (a time) for once; every for a cadence. Local times are the box's zone and keep their wall time across daylight saving. A run missed while the box was down fires once.",
-    "A call without id makes a new reminder. To change one, give its id (from this tool's result or list_reminders): only what you give changes, so id with in or at alone moves its next run, and id sets a cancelled cadence again. title is what the reminder is called, here and in Ankur's app: a short, proper sentence-case title that says what it is, such as \"Weekly content batch\" or \"Check Zuberi RCPD form reply\". No kebab-case or snake_case handles, no date in it unless the date is the point. Titles need not be unique. Title anything recurring.",
+    "Start yourself later, once or on a cadence. When it fires, the note you left reaches you as a message headed with the reminder's title: write it for yourself, what to read, what to do, what done looks like.",
+    "in (a delay) or at (a time) for once; every for a cadence. Local times are the box's zone and keep their wall time across daylight saving. A run missed while the box was down fires once.",
+    "A call without id makes a new reminder. To change one, give its id (from this tool's result or list_reminders): only what you give changes, so id with in or at alone moves its next run, and id sets a cancelled cadence again. title is what it is called, here and in Ankur's app: a short sentence-case title that says what it is (\"Weekly content batch\"), no kebab-case handle, no date unless the date is the point. Title anything recurring.",
     "One duty at several times a day is one reminder with several times. Space follow-ups with in (20m, 40m, 60m) or every {interval, max_runs}. Give a cadence its own minute rather than one other agents' checks share (7:00 PM). When a run finds nothing new, say so in a line and end.",
-    'Examples: {"in": "10m", "note": …}; later again, right after one fired: {"in": "5m", "note": …}; {"at": "18:00", "note": …}; {"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": …}; {"title": "Reddit sprint", "every": {"at": ["09:20", "13:10", "19:40"]}, "note": …}; {"title": "Verification mail", "every": {"interval": "20m", "max_runs": 3}, "note": …}; move a run: {"id": "<id of Email triage>", "in": "30m"}.',
-    "Returns { id, title, cadence, next_run (local words), next_run_at (ISO), changed }. list_reminders shows yours with their ids; cancel_reminder ends one by id.",
+    'Examples: {"in": "10m", "note": …}; {"title": "Email triage", "every": {"days": "weekdays", "at": "08:00"}, "note": …}; {"title": "Verification mail", "every": {"interval": "20m", "max_runs": 3}, "note": …}; move a run: {"id": "<id>", "in": "30m"}.',
+    "Returns { id, title, cadence, next_run, next_run_at (ISO), changed }.",
   ].join(" "),
   input: setInput,
   inputSchema: {
@@ -249,7 +249,7 @@ export const setReminder = defineTool({
 export const listReminders = defineTool({
   name: "list_reminders",
   description:
-    "List the reminders of an agent, soonest first: id, title, note, cadence (once, or how it repeats), next run, runs so far and the last run. Yours by default; pass agent_id to read another agent's (each agent sets and cancels its own). include_ended adds cadences that ended or were cancelled. Returns { agent_id, now, reminders }.",
+    "List an agent's reminders, soonest first: id, title, note, cadence, next run, runs so far, last run. Yours by default; agent_id reads another's (each agent sets and cancels its own). include_ended adds ended or cancelled cadences.",
   input: z.object({ agent_id: agentIdSchema.optional(), include_ended: z.boolean().optional() }).strict(),
   inputSchema: {
     type: "object",
@@ -305,7 +305,7 @@ async function cancelOne(ctx: ToolContext, agentId: string, parsed: z.infer<type
 export const cancelReminder = defineTool({
   name: "cancel_reminder",
   description:
-    "Cancel one of your own reminders by its id (from set_reminder or list_reminders); to end several, call it once for each. A one-shot is gone; a cadence stops, and set_reminder with its id sets it again. Returns { cancelled: [{ id, title, cadence }] }.",
+    "Cancel one of your own reminders by id; call it once for each. A one-shot is gone; a cadence stops, and set_reminder with its id sets it again.",
   input: cancelInput,
   inputSchema: {
     type: "object",

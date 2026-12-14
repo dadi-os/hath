@@ -54,7 +54,7 @@ function clipStrings(value: unknown): unknown {
 export const getLogs = defineTool({
   name: "get_logs",
   description:
-    "Read any agent's audit log, newest first (yours by default): response rows are whole model turns (thinking, text, tool calls), tool_result rows each tool's name and outcome. It is how you find what was said or done after it left your transcript (a plan, a list, an approval, a result). search keeps rows containing that text; before (an ISO time, such as a result's next_before) pages back. Long text is clipped and next_before is set when older rows remain. Your own rows since you were last idle are left out: they are in your transcript. As the router, name the agent.",
+    "Read any agent's audit log, newest first (yours by default): response rows are whole model turns (thinking, text, tool calls), tool_result rows each tool's name and outcome. It finds what was said or done after it left your transcript. search keeps rows containing that text; before (an ISO time, such as a result's next_before) pages back. Long text is clipped and next_before is set when older rows remain. Your own rows from the current work are left out: they are in your transcript. As the router, name the agent.",
   input,
   inputSchema: {
     type: "object",
@@ -73,6 +73,7 @@ export const getLogs = defineTool({
     },
     required: [],
   },
+  settledResultChars: 3_000,
   async handler(ctx, parsed) {
     const targetId = parsed.agent_id ?? ctx.callerId;
     if (targetId === null) {

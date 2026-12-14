@@ -1,5 +1,5 @@
 import type { DwarTool } from "../types/domain.js";
-import { GET_AGENT, READ_FILE, SPAWN_AGENT } from "../types/domain.js";
+import { GET_AGENT, LIST_AGENTS, READ_FILE, RECALL_MEMORY, SPAWN_AGENT } from "../types/domain.js";
 import { allTools, findTool } from "../tools/registry.js";
 import { SETTLED_RESULT_MAX_CHARS } from "./window.js";
 import { asDwarTool, type ToolDefinition } from "../tools/types.js";
@@ -56,7 +56,10 @@ export function routerTools(): DwarTool[] {
   return [routerSendMessageTool, listAgentsTool, recallMemoryTool, ...routerRegistryTools().map(asDwarTool), yieldTool];
 }
 
+/** What the tools defined outside the registry keep of a result once settled: a listing is stale when its work ends, and a recall is stored fact that one more recall reaches. */
+const RUNTIME_SETTLED_RESULT_CHARS: Record<string, number> = { [LIST_AGENTS]: 1_500, [RECALL_MEMORY]: 6_000 };
+
 /** settledResultChars is how many characters of a result of tool `name` stay in view once compacted: what its definition declares, else SETTLED_RESULT_MAX_CHARS. */
 export function settledResultChars(name: string): number {
-  return findTool(name)?.settledResultChars ?? SETTLED_RESULT_MAX_CHARS;
+  return findTool(name)?.settledResultChars ?? RUNTIME_SETTLED_RESULT_CHARS[name] ?? SETTLED_RESULT_MAX_CHARS;
 }

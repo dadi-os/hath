@@ -55,6 +55,10 @@ export const listAgentsInputSchema: Record<string, unknown> = {
       type: "boolean",
       description: "When true, include retired agents. Defaults to false.",
     },
+    descriptions: {
+      type: "boolean",
+      description: "When true, include each agent's directory description (always included with id).",
+    },
   },
   additionalProperties: false,
 };
@@ -67,11 +71,11 @@ export const yieldTool: DwarTool = {
   input_schema: yieldInputSchema,
 };
 
-/** Look up agents by exact id or list the roster (id, name alias, parent, retired). */
+/** Look up agents by exact id or list the roster (id, parent, retired; descriptions on request). */
 export const listAgentsTool: DwarTool = {
   name: LIST_AGENTS,
   description:
-    "List agents visible to you: id, name (alias of id), parent, directory description (null for workers and agents that set none), and whether each is retired. Retired agents are left out unless show_retired is true. Pass id for an exact kebab-case lookup (empty list on miss, including a retired id without show_retired).",
+    "List agents: id and parent, and retired: true on a retired one. The directory in your system holds what each owns, so descriptions (and id, an exact kebab-case lookup) adds it. Retired agents are left out unless show_retired is true (an id that misses, a retired one included, returns an empty list).",
   input_schema: listAgentsInputSchema,
 };
 
@@ -81,6 +85,7 @@ const listAgentsInput = z
   .object({
     id: agentIdSchema.optional(),
     show_retired: z.boolean().optional(),
+    descriptions: z.boolean().optional(),
   })
   .strict();
 
@@ -214,7 +219,7 @@ async function dispatchTool(
   }
 }
 
-/** runListAgents returns id/name/parent/retired for matching agents (global visibility). */
+/** runListAgents returns id, parent and retired for matching agents (global visibility), and descriptions for a lookup by id or when asked. */
 async function runListAgents(ctx: ToolContext, raw: unknown): Promise<ToolExecResult> {
   const input = listAgentsInput.parse(raw ?? {});
   const showRetired = input.show_retired ?? false;
@@ -240,11 +245,9 @@ async function runListAgents(ctx: ToolContext, raw: unknown): Promise<ToolExecRe
   return ok({
     agents: rows.map((row) => ({
       id: row.id,
-      name: row.id,
-      parent_agent_id: row.parentAgentId,
-      parent_name: row.parentAgentId,
-      description: row.description,
-      retired: !row.active,
+      ...(row.parentAgentId !== null ? { parent_agent_id: row.parentAgentId } : {}),
+      ...(input.id !== undefined || input.descriptions === true ? { description: row.description } : {}),
+      ...(!row.active ? { retired: true } : {}),
     })),
   });
 }

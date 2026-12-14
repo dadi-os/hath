@@ -17,7 +17,7 @@ const input = z.object({
 export const spawnAgent = defineTool({
   name: "spawn_agent",
   description:
-    "Create a new agent as your child (as the router, a root agent). Give it an immutable kebab-case id named for what it owns, a charter (system_prompt: its purpose, who it works for and with), its icon from the catalogue, and for a standing agent its directory description, which every agent sees. A worker (one bounded outcome, such as one application) takes no description; its parent retires it when its outcome is final. It starts with the tools every agent holds (messaging, memory, scheduling, files, web search and fetch, browser and terminal tasks, and the house tools). Returns { agent_id }. Fails if the id is taken.",
+    "Create a new agent as your child (as the router, a root agent) with an id, a charter, an icon and, for a standing agent, a directory description. A worker (one bounded outcome, such as one application) takes no description; its parent retires it when its outcome is final. It holds the tools every agent holds. Returns { agent_id }; fails if the id is taken.",
   input,
   inputSchema: {
     type: "object",
@@ -25,17 +25,17 @@ export const spawnAgent = defineTool({
       id: {
         type: "string",
         description:
-          "Immutable kebab-case agent id (lowercase letters, digits, single hyphens), such as finance-specialist. Name it for the area it owns, not the task at hand. This is how other agents address it.",
+          "Immutable kebab-case id (lowercase letters, digits, single hyphens), such as finance-specialist: the area it owns, not the task at hand. Other agents address it by this.",
       },
       system_prompt: {
         type: "string",
         description:
           "The child's charter: its purpose, what it owns, and who it works for and with.",
       },
-      icon: agentIconInputSchema(`The child's icon, which Ankur's apps show beside its name. ${AGENT_ICON_GUIDANCE}`),
+      icon: agentIconInputSchema(`The child's icon. ${AGENT_ICON_GUIDANCE}`),
       description: {
         type: "string",
-        description: `The child's agent directory entry, which every agent sees. Give every standing agent one. ${DESCRIPTION_TEMPLATE}`,
+        description: `The child's directory entry, which every agent sees; every standing agent has one. ${DESCRIPTION_TEMPLATE}`,
       },
     },
     required: ["id", "system_prompt", "icon"],

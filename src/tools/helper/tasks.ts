@@ -42,7 +42,7 @@ const idProperty = (kind: TaskKind) => ({
 export const steerBrowser = defineTool({
   name: "steer_browser",
   description:
-    "Get work done in a real browser and carry on: it returns { id } at once, and when the browser's helper has finished, needs something from you, failed, or was stopped, its report arrives as a message that wakes you: the answer, a line for each source it could not read, and a link to its detail file and to any downloads. With no id it starts a new browser task on message. With an id it steers that task, waking it if it was asleep or stopped; its tabs, sign-ins and history are as they were. One agent steers a task: the one that started it; the newest steer governs. A task idle for a day is forgotten and its id errors, so start a new one. While Ankur has taken a task over (it shows paused) your steer is held until he hands it back. The helper signs in from the vault, clicks, fills and submits forms, downloads and uses as many tabs as it needs. Use it for anything behind a sign-in or that needs clicking, forms or several steps; web_search and web_fetch answer public pages at once. list_browsers shows what is open, so you can reuse your own task instead of starting another.",
+    "Get work done in a real browser and carry on: it returns { id } at once, and when the helper has finished, needs something from you, failed, or was stopped, its report arrives as a message that wakes you: the answer, a line for each source it could not read, and a link to its detail file and any downloads. With no id it starts a new task on message. With an id it steers that task, waking it if asleep or stopped; its tabs, sign-ins and history are as they were. One agent steers a task: the one that started it; the newest steer governs. A task idle for a day is forgotten and its id errors, so start a new one. While Ankur has taken a task over (it shows paused) your steer is held until he hands it back. The helper signs in from the vault, clicks, fills and submits forms, downloads and uses as many tabs as it needs. Use it for anything behind a sign-in or that needs clicking, forms or several steps; web_search and web_fetch answer public pages at once. list_browsers shows your open tasks: reuse one instead of starting another.",
   input: steerInput,
   inputSchema: {
     type: "object",
@@ -68,7 +68,7 @@ export const steerBrowser = defineTool({
 export const steerTerminal = defineTool({
   name: "steer_terminal",
   description:
-    "Get work done on the box (Dadi's Linux host) in a shell and carry on: it returns { id } at once, and when the terminal's helper has finished, needs something from you, failed, or was stopped, its report arrives as a message that wakes you: the answer, a line for each source it could not read, and a link to its detail file and to any files it handed back. With no id it starts a new terminal task on message, in workdir (default the dadi home). With an id it steers that task, waking it if it was asleep or stopped; while Ankur has taken it over (it shows paused) your steer is held until he hands it back. One agent steers a task: the one that started it; the newest steer governs. A task idle for a day is forgotten and its id errors, so start a new one. The helper runs commands, builds, tests, git and package managers, edits files and uses vault secrets without seeing them. For one file read, one edit or one search use read_file, edit_file and find, which answer at once. list_terminals shows what is open.",
+    "Get work done on the box (Dadi's Linux host) in a shell and carry on: it returns { id } at once, and when the helper has finished, needs something from you, failed, or was stopped, its report arrives as a message that wakes you: the answer, a line for each source it could not read, and a link to its detail file and any files it handed back. With no id it starts a new task on message, in workdir (default the dadi home). With an id it steers that task, waking it if asleep or stopped; while Ankur has taken it over (it shows paused) your steer is held until he hands it back. One agent steers a task: the one that started it; the newest steer governs. A task idle for a day is forgotten and its id errors, so start a new one. The helper runs commands, builds, tests, git and package managers, edits files and uses vault secrets without seeing them. For one file read, one edit or one search use read_file, edit_file and find_files, which answer at once. list_terminals shows your open tasks.",
   input: steerTerminalInput,
   inputSchema: {
     type: "object",
@@ -117,27 +117,33 @@ async function steer(
   return ok({ id: task.task }, { task: task.task });
 }
 
-const listInput = z.object({}).strict();
+const listInput = z.object({ all: z.boolean().optional() }).strict();
 
 /** minutesSince is whole minutes from the ISO time `at` to now. */
 function minutesSince(at: string): number {
   return Math.max(0, Math.round((Date.now() - new Date(at).getTime()) / 60_000));
 }
 
-/** listTool is the list tool for tasks of one kind. */
+/** listTool is the list tool for tasks of one kind: the caller's own, or everyone's with `all`. */
 function listTool(kind: TaskKind, current: string) {
   return defineTool({
     name: `list_${kind}s`,
-    description: `List every ${kind} task open on the box, whoever started it: id, status (working, paused while Ankur drives it, idle, asking for something, or asleep or stopped), owner, purpose, ${current} and minutes since it last did anything. Use it to find your own task to steer with steer_${kind} instead of starting another; a task another agent started belongs to that agent.`,
+    description: `List your ${kind} tasks: id, status (working, paused while Ankur drives it, idle, asking for something, or asleep or stopped), purpose, ${current} and minutes since it last did anything. Use it to find your own task to steer with steer_${kind} instead of starting another. all: true lists every ${kind} task on the box with its owner; a task another agent started belongs to that agent.`,
     input: listInput,
-    inputSchema: { type: "object", additionalProperties: false, properties: {} },
-    async handler(ctx) {
-      const tasks = (await ctx.nas.listTasks()).filter((task) => task.kind === kind);
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { all: { type: "boolean", description: `Every agent's ${kind} tasks, each with its owner` } },
+    },
+    settledResultChars: 1_500,
+    async handler(ctx, parsed) {
+      const all = parsed.all === true;
+      const tasks = (await ctx.nas.listTasks()).filter((task) => task.kind === kind && (all || task.owner === ctx.callerId));
       return ok({
         [`${kind}s`]: tasks.map((task) => ({
           id: task.task,
           status: task.status,
-          owner: task.owner,
+          ...(all ? { owner: task.owner } : {}),
           purpose: task.purpose,
           current: task.state,
           idle_minutes: minutesSince(task.last_activity),
