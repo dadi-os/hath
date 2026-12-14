@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONTROL_GIVE_UP_MS, CONTROL_POLL_MS, CONTROL_WAIT_MS } from "../../constants.js";
+import { CONTROL_POLL_MS, CONTROL_WAIT_MS } from "../../constants.js";
 import { HathError } from "../../errors.js";
 import type { GharControlRun } from "../../ghar/client.js";
 import { runInBackground } from "../../runtime/async.js";
@@ -17,9 +17,8 @@ function settled(run: GharControlRun): ToolExecResult {
   return fail(run.error ? `${run.error.type}: ${run.error.message}` : "control run failed without a reason");
 }
 
-/** followRun reads Ghar's run until it settles, or reports it unfinished after CONTROL_GIVE_UP_MS. */
+/** followRun reads Ghar's run until it settles, however long that takes; a run Ghar no longer knows ends it. */
 async function followRun(ctx: ToolContext, runId: string): Promise<ToolExecResult> {
-  const giveUpAt = Date.now() + CONTROL_GIVE_UP_MS;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, CONTROL_POLL_MS));
     try {
@@ -32,9 +31,6 @@ async function followRun(ctx: ToolContext, runId: string): Promise<ToolExecResul
         return fail(`${err.type}: ${err.message}. Ghar no longer knows this request, so read the devices with get_device to see what happened.`);
       }
       throw err;
-    }
-    if (Date.now() >= giveUpAt) {
-      return fail("The request is still running in Ghar after 5 minutes. Read the devices with get_device to see where it stands.");
     }
   }
 }
