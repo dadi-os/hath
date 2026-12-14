@@ -332,3 +332,42 @@ test("images pile up between rewrites and a rewrite leaves the newest three", ()
   assert.equal((JSON.stringify(rewritten.messages).match(/"type":"image"/g) ?? []).length, 3);
   assert.equal((JSON.stringify(rewritten.messages).match(/cleared from view/g) ?? []).length, 2);
 });
+
+test("a call that never completed leaves the cache state as the last completed call set it", () => {
+  const window = fresh();
+  step(window, 10);
+  window.fit(fixed, now);
+  window.measure(usage(0, 500));
+  step(window, 10);
+  window.fit(fixed, later(1));
+  // that call failed: no measure. Five and a half minutes after the completed one its entry has expired, so a mark would write that prefix again.
+  wideStep(window, 20);
+  const retry = window.fit(fixed, later(5.5));
+  assert.equal(retry.report.cold, false);
+  assert.equal(retry.report.lookbackMarked, false);
+  window.measure(usage(500, 900));
+  wideStep(window, 20);
+  assert.equal(window.fit(fixed, later(6.5)).report.lookbackMarked, true, "a completed call is marked again");
+});
+
+test("images past the request byte bound clear as at a rewrite, without a cold cache", () => {
+  const window = fresh();
+  const shot = (chars: number): void => {
+    ids += 1;
+    const id = `big-${ids}`;
+    window.pushStep(
+      { role: "assistant", content: [{ type: "tool_use", id, name: "screenshot", input: { path: `/s/${ids}.png` } }] },
+      { results: [{ type: "tool_result", tool_use_id: id, content: [{ type: "image", media_type: "image/png", data: "A".repeat(chars) }], is_error: false }] },
+      50,
+    );
+  };
+  window.pushMessages(["[From: Ankur · t]\nlook"], 1);
+  for (let i = 0; i < 6; i += 1) {
+    shot(4_000_000);
+  }
+  window.fit(fixed, now);
+  window.measure(usage(0, 1_000));
+  const bounded = window.fit(fixed, later(1));
+  assert.equal(bounded.report.cold, false);
+  assert.equal((JSON.stringify(bounded.messages).match(/"type":"image"/g) ?? []).length, 3);
+});

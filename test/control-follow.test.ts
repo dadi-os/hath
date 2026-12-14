@@ -35,6 +35,13 @@ test("a read that fails for a reason that may pass is logged and retried, and th
   assert.equal(warnings.length, 2);
 });
 
+test("408 and 429 are retried like any transient failure", async () => {
+  const { ctx, warnings } = follower([new HathError(408, "timeout", "slow"), new HathError(429, "rate_limited", "later"), { id: runId, status: "done", result: "ok" }]);
+  const result = await followRun(ctx, runId, 1);
+  assert.equal(result?.isError, false);
+  assert.equal(warnings.length, 2);
+});
+
 test("Ghar's 404 ends the follow as an unknown request, and another refusal as one Ghar will not report on", async () => {
   const unknown = await followRun(follower([new HathError(404, "not_found", "no such run")]).ctx, runId, 1);
   assert.equal(unknown?.isError, true);

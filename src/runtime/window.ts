@@ -104,6 +104,14 @@ export const IMAGE_TOKEN_ESTIMATE = 1600;
 export const WORK_IMAGES_KEPT = 3;
 
 /**
+ * The base64 characters of images the steps not yet compacted may hold between rewrites. Anthropic
+ * rejects a request over 32 MB (claude-api skill, "Document & File Input"); Dwar shrinks each image
+ * to at most 3.5 MB decoded, but at the 100k ceiling 60 of them would still pass 32 MB. Past this,
+ * the images clear as at a rewrite (a cache miss, rare: ordinary screenshots are a few hundred KB).
+ */
+export const IMAGE_BYTES_MAX = 24_000_000;
+
+/**
  * How long the provider keeps a prompt prefix after a call last read or wrote it: Dwar marks the
  * newest message with Anthropic's five-minute entry. A call this long after the agent's previous
  * one rewrites its whole transcript, so it is a rewrite (see fit). The system's own entries live
@@ -165,7 +173,7 @@ type StepUnit = {
 type Unit = MessageUnit | StepUnit;
 
 /** What a fit sent: the parts of the prompt, so the call's usage can measure them. */
-type Sent = { units: Unit[]; note: Weight | null; messages: number };
+type Sent = { units: Unit[]; note: Weight | null; messages: number; at: number };
 
 /** What a window's prompt is fitted around: the system and tools, and the agent directory inside the system. */
 export type Fixed = Pick<DwarChatRequest, "system" | "tools"> & {
@@ -233,8 +241,10 @@ export class ContextWindow {
   private note: { text: string; weight: Weight } | null = null;
   private fixed: SentFixed | null = null;
   private sent: Sent | null = null;
-  /** How many messages the last measured call sent: the prompt the provider holds a cache entry for. */
+  /** How many messages the last completed (measured) call sent: the prompt the provider holds a cache entry for. A failed or aborted call leaves it, and cachedAt, as the call before it set them. */
   private cachedMessages: number | null = null;
+  /** When that call went out: the provider's entry lives CACHE_WARM_MS from its last read or write, so a mark lands only on a prefix a completed call cached within that time. */
+  private cachedAt: number | undefined;
   /** What changed in place since the last call (see FitReport). */
   private changed = new Set<WindowChange>();
   /** When the agent's last call went out; undefined before its first in this process. */
@@ -360,6 +370,8 @@ export class ContextWindow {
       while (this.total() > ceiling - this.limits.trimTokens && this.units.length > 1) {
         this.dropOldest();
       }
+    } else if (this.imageBytes() > IMAGE_BYTES_MAX) {
+      this.clearOldImages();
     }
     if (this.total() > ceiling) {
       this.dropLargestResults(ceiling);
@@ -369,12 +381,12 @@ export class ContextWindow {
     }
     const estimate = Math.round(this.total());
     const messages = this.view();
-    const lookbackMarked = !cold && this.changed.size === 0 && this.cachedMessages !== null && this.markLookback(messages, this.cachedMessages);
+    const lookbackMarked = !cold && this.changed.size === 0 && this.cachedMessages !== null && this.cachedAt !== undefined && now.getTime() - this.cachedAt < CACHE_WARM_MS && this.markLookback(messages, this.cachedMessages);
     const report: FitReport = { cold, changed: [...this.changed], lookbackMarked, estimate, over: Math.max(0, estimate - ceiling) };
     this.changed.clear();
     this.lastCallAt = now.getTime();
     const note = this.noteShown();
-    this.sent = { units: [...this.units], note: note === null ? null : note.weight, messages: messages.length };
+    this.sent = { units: [...this.units], note: note === null ? null : note.weight, messages: messages.length, at: now.getTime() };
     return { system: this.fixed!.fixed.system, tools: this.fixed!.fixed.tools, messages, report };
   }
 
@@ -401,6 +413,7 @@ export class ContextWindow {
       this.fixed.weight.tokens = Math.max(0, this.fixed.weight.tokens + residual);
     }
     this.cachedMessages = this.sent.messages;
+    this.cachedAt = this.sent.at;
     this.sent = null;
   }
 
@@ -563,6 +576,23 @@ export class ContextWindow {
       unit.text = `${head}\n${CUT_NOTE}`;
       unit.weight = { tokens: Math.ceil(unit.text.length / PROSE_CHARS_PER_TOKEN), measured: false };
     }
+  }
+
+  /** imageBytes is the base64 length of the images the steps not yet compacted show. */
+  private imageBytes(): number {
+    return this.units.reduce(
+      (sum, unit) =>
+        unit.kind !== "step" || unit.compacted
+          ? sum
+          : unit.results.reduce(
+              (inner, block) =>
+                typeof block.content === "string" || unit.receipts.has(block.tool_use_id)
+                  ? inner
+                  : inner + block.content.reduce((chars, part) => (part.type === "image" ? chars + part.data.length : chars), 0),
+              sum,
+            ),
+      0,
+    );
   }
 
   /** clearOldImages, at a rewrite, shows the oldest images of steps not yet compacted as receipts once they hold more than WORK_IMAGES_KEPT; the newest step keeps its own. Between rewrites images pile up, as everything else does. */
