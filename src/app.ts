@@ -9,7 +9,7 @@ import { HathError } from "./errors.js";
 import { registerRequestLogging } from "./logging.js";
 import { createRuntime, type Runtime } from "./runtime/engine.js";
 import { hydrateTranscript } from "./db/messages.js";
-import { readAgentStatuses, reconcileAgentWorkspaces } from "./runtime/agent-workspaces.js";
+import { readAgentStatuses, reportAgentWorkspaces } from "./runtime/agent-workspaces.js";
 import { reportLostAsync } from "./runtime/async.js";
 import { recoverInterruptedWork } from "./runtime/recovery.js";
 import { registerV1 } from "./routers/index.js";
@@ -88,7 +88,7 @@ export async function buildApp(
   runtime.scheduler.start();
   if (!deps.runtime) {
     runtime.helperReports.start();
-    void reconcileAgentWorkspaces({ readAgents: readAgentStatuses(deps.db), nas: deps.nas, log: app.log });
+    void reportAgentWorkspaces({ readAgents: readAgentStatuses(deps.db), nas: deps.nas, log: app.log });
   }
   const apnsCredentials = config.env.apns;
   const apns = apnsCredentials
