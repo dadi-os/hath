@@ -167,11 +167,11 @@ There are no planner tools: Ankur's timeline is Yaad's plans, so agents schedule
 
 ### Helpers (browser and terminal)
 
-Browser and terminal work is done by helpers in Nas (`nas/service/helpers`), not by agents and not by Hath: a helper is a charter and a loop on Dwar `/chat/complete` that drives one Chromium or one shell, and its tasks live in Nas as `task/browser/<id>` and `task/terminal/<id>`. Nothing in Hath drives a browser or a terminal, and no tool takes a browser or terminal id. Agents reach helpers through these tools, thin calls to Nas's Tasks API (`src/tools/helper/tasks.ts`, `src/nas/client.ts`):
+Browser and terminal work is done by helpers in Nas (`nas/service/helpers`), not by agents and not by Hath: a helper is a charter and a loop on Dwar `/chat/complete` that works in tabs of a browser workspace or drives one shell, and its tasks live in Nas as `task/browser/<id>` and `task/terminal/<id>`. Nothing in Hath drives a browser or a terminal, and no tool takes a browser or terminal id. Agents reach helpers through these tools, thin calls to Nas's Tasks API (`src/tools/helper/tasks.ts`, `src/nas/client.ts`):
 
 | tool | Nas route | notes |
 | --- | --- | --- |
-| `steer_browser({id?, message})` | `POST /tasks/browser` or `POST /tasks/browser/{id}/steer` | no id starts a task; an id steers it, waking it if asleep; returns `{ id }` at once |
+| `steer_browser({id?, message, workspace?, tab?})` | `POST /tasks/browser` or `POST /tasks/browser/{id}/steer` | no id starts a task; an id steers it, waking it if asleep; returns `{ id }` at once; no `workspace` or `tab` opens a new tab in the agent's own workspace, `workspace` opens it there, `tab` attaches to that tab |
 | `steer_terminal({id?, message, workdir?})` | `POST /tasks/terminal` or `.../{id}/steer` | the same; `workdir` is the new task's starting directory |
 | `stop_task({id})` | `POST /tasks/{kind}/{id}/halt` | halts one task; a later steer revives it with its history; recorded as a `stop` activity row |
 | `list_browsers` / `list_terminals` | `GET /tasks` | the caller's own tasks (`all: true` for everyone's, with owner): id, status (stopped included), purpose, current page or directory, minutes idle |

@@ -158,7 +158,7 @@ export type NasEvent = { type: "helper_report"; report: HelperReport } | { type:
 /** A helper task as Nas lists it. */
 export type HelperTask = z.infer<typeof taskSchema>;
 /** What starts a helper task, or steers a running one. */
-export type TaskRequest = { agent_id: string; message: string; cwd?: string };
+export type TaskRequest = { agent_id: string; message: string; cwd?: string; workspace?: string; tab?: string };
 export type ExecRequest = {
   command: string;
   timeout_seconds?: number;
@@ -193,7 +193,7 @@ export type NasClient = {
   listTasks: () => Promise<HelperTask[]>;
   getTask: (kind: TaskKind, id: string) => Promise<HelperTask>;
   /**
-   * Halt a task: it ends `stopped` and its resource is killed; a later steer revives it with its
+   * Halt a task: it ends `stopped` and its resource is closed (a browser's tabs, a terminal's shell); a later steer revives it with its
    * history. Halting a stopped task changes nothing. Throws `not_found` for an unknown task.
    */
   haltTask: (kind: TaskKind, id: string) => Promise<HelperTask>;

@@ -46,6 +46,16 @@ test("steer_browser refuses a terminal task's id, and an unknown task is a tool 
   await assert.rejects(steerBrowser.handler(ctx, { id: "99", message: "x" }), /no task browser\/99/);
 });
 
+test("steer_browser forwards workspace and tab only when given", async () => {
+  const nas = mockNas();
+  const { ctx } = ctxFor(nas);
+  await steerBrowser.handler(ctx, { message: "open the portal", workspace: "ws1", tab: "t2" });
+  await steerBrowser.handler(ctx, { message: "again" });
+  assert.deepEqual(nas.startTaskCalls[0]!.body, { agent_id: "networking-specialist", message: "open the portal", workspace: "ws1", tab: "t2" });
+  assert.deepEqual(nas.startTaskCalls[1]!.body, { agent_id: "networking-specialist", message: "again" });
+  assert.equal(steerBrowser.input.safeParse({ message: "x", tab: "" }).success, false);
+});
+
 test("steer_terminal passes its workdir to Nas as the starting directory", async () => {
   const nas = mockNas();
   const { ctx } = ctxFor(nas);
