@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { migrate } from "../src/db/migrate.js";
-import { agentActivity, deliveredReports, helperSteers, watches } from "../src/db/schema.js";
+import { agentActivity, agents, deliveredReports, helperSteers, watches } from "../src/db/schema.js";
 import type { HelperReport } from "../src/nas/client.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, silentLog, testConfig, yieldTurn } from "./helpers.js";
@@ -290,4 +290,17 @@ test("an interrupted browser run of an agent whose steer was forgotten by a stop
   assert.deepEqual(notices(runtime).map((row) => row.content), ["Browser helper was interrupted (task/browser/2, tab t-2):\ninterrupted by Ankur"]);
   const marked = await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/1"));
   assert.equal(marked.length, 1, "the dropped report is still marked delivered");
+});
+
+test("a report for a retired agent is marked delivered and wakes no one", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
+  await handle.db.update(agents).set({ active: false }).where(eq(agents.id, "reporter"));
+  const { runtime } = harness();
+
+  await runtime.helperReports.handle(report({ state: "interrupted", tab: "t-1", text: "interrupted: the agent was retired" }));
+  await runtime.waitUntilIdle();
+
+  assert.deepEqual(notices(runtime).map((row) => row.content), []);
+  assert.equal((await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/1"))).length, 1);
 });

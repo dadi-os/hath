@@ -116,8 +116,10 @@ export class HelperReports {
     if (mark !== undefined && mark.deliveredAt.getTime() >= at.getTime()) {
       return;
     }
-    const [agent] = await db.select({ id: agents.id }).from(agents).where(eq(agents.id, report.agent_id));
-    if (agent === undefined) {
+    const [agent] = await db.select({ id: agents.id, active: agents.active }).from(agents).where(eq(agents.id, report.agent_id));
+    if (agent !== undefined && !agent.active) {
+      this.deps.log.info({ task: report.task, agent_id: report.agent_id }, "helper report for a retired agent; not delivered");
+    } else if (agent === undefined) {
       this.deps.log.error(
         { code: "helper_report_orphaned", task: report.task, agent_id: report.agent_id },
         "helper report for an agent that does not exist; dropped",
