@@ -719,18 +719,30 @@ function messageUnit(text: string): MessageUnit {
 
 /**
  * messageText is an inbound message as the agent reads it: a label naming who it is from (or that
- * it is hath's notice, or which reminder fired) and when it was written, in ISO 8601 with the box's
+ * it is hath's word, or which reminder fired) and when it was written, in ISO 8601 with the box's
  * offset, then its body. The Now line (see nowLine) is the agent's clock between messages.
  */
 export function messageText(row: Pick<TranscriptEntry, "fromAgentId" | "kind" | "reminderTitle" | "createdAt" | "content">): string {
   const at = formatISO(row.createdAt);
-  const label =
-    row.kind === "notice"
-      ? `[Notice from hath · ${at}]`
-      : row.kind === "reminder"
-        ? `[Reminder${row.reminderTitle == null ? "" : ` "${row.reminderTitle}"`} · ${at}]`
-        : `[From: ${row.fromAgentId === null ? "Ankur" : row.fromAgentId} · ${at}]`;
-  return `${label}\n${row.content}`;
+  return `${labelOf(row)} · ${at}]\n${row.content}`;
+}
+
+/** labelOf is the opening of a message's label, up to the time: who wrote it, which reminder fired, or what hath is reporting. */
+function labelOf(row: Pick<TranscriptEntry, "fromAgentId" | "kind" | "reminderTitle">): string {
+  switch (row.kind) {
+    case "helper_result":
+      return "[Helper";
+    case "tool_result":
+      return "[Tool result";
+    case "watch":
+      return "[Watch";
+    case "failure":
+      return "[Failure";
+    case "reminder":
+      return `[Reminder${row.reminderTitle == null ? "" : ` "${row.reminderTitle}"`}`;
+    default:
+      return `[From: ${row.fromAgentId === null ? "Ankur" : row.fromAgentId}`;
+  }
 }
 
 /** nowLine is the agent's clock in the box's zone, with the weekday and seconds: "[Now: Tue Dec 1 2026, 11:53:47 PM EST]". */

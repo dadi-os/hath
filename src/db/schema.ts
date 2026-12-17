@@ -90,8 +90,9 @@ export const messages = pgTable(
     toAgentId: text("to_agent_id").references(() => agents.id, { onDelete: "cascade" }),
     content: text("content").notNull(),
     /**
-     * message: someone wrote it. notice: hath's own word to an agent (a helper's report, a wait
-     * that timed out, an async result, failed work, a restart), never chat. reminder: one of the
+     * message: someone wrote it. helper_result, tool_result, watch and failure: hath's own word to
+     * an agent (a helper's report, an async result, a wait that timed out, work that stopped or a
+     * restart cut short), never chat. reminder: one of the
      * agent's reminders fired (from and to the agent). utterance: what Ankur said to the router
      * (from and to null), which is no one's message.
      */
@@ -102,7 +103,7 @@ export const messages = pgTable(
   },
   (table) => [
     uniqueIndex("messages_seq_idx").on(table.seq),
-    check("messages_kind_check", sql`${table.kind} IN ('message', 'notice', 'reminder', 'utterance')`),
+    check("messages_kind_check", sql`${table.kind} IN ('message', 'helper_result', 'tool_result', 'watch', 'failure', 'reminder', 'utterance')`),
     check("messages_reminder_title_check", sql`${table.reminderTitle} IS NULL OR ${table.kind} = 'reminder'`),
     index("messages_to_agent_id_seq_idx").on(table.toAgentId, table.seq),
     index("messages_from_agent_id_seq_idx").on(table.fromAgentId, table.seq),

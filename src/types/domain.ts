@@ -274,10 +274,18 @@ export const ACTIVITY_KINDS = ["site_read", "store", "recall_digest", "send", "r
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 /**
- * A message someone wrote, hath's notice to an agent (see deliver.ts), a reminder of the agent's
- * firing, or an utterance: what Ankur said to the router, which is no conversation's message.
+ * What hath tells an agent as a fact, never as chat (see deliver.ts, rewake.ts): `helper_result`
+ * is a browser or terminal helper's report, `tool_result` the result of an async tool call (or its
+ * loss in a restart), `watch` a wait that timed out, `failure` work that stopped, on an error or
+ * in a restart, with the reason as its content.
  */
-export type MessageKind = "message" | "notice" | "reminder" | "utterance";
+export type ReportKind = "helper_result" | "tool_result" | "watch" | "failure";
+
+/**
+ * A message someone wrote, one of hath's reports to an agent, a reminder of the agent's firing,
+ * or an utterance: what Ankur said to the router, which is no conversation's message.
+ */
+export type MessageKind = "message" | "reminder" | "utterance" | ReportKind;
 
 /** A message as the routes return it: speech, with any file as a link in its content (see `messages` in db/schema.ts). */
 export type MessageRecord = {

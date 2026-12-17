@@ -237,11 +237,15 @@ test("measure makes the provider's count the prompt's weight, shared among the p
   assert.equal(Math.round(total(window)), 3_100, "with nothing new, the system and tools absorb it");
 });
 
-test("each inbound message is labelled with who wrote it, or the reminder or notice it is, and when", () => {
+test("each inbound message is labelled with who wrote it, or the reminder or hath report it is, and when", () => {
   const createdAt = new Date("2026-12-01T17:00:00Z");
   assert.match(messageText({ fromAgentId: null, kind: "message", reminderTitle: null, createdAt, content: "hi" }), /^\[From: Ankur · 2026-12-01T[^\]]+\]\nhi$/);
   assert.match(messageText({ fromAgentId: "me", kind: "reminder", reminderTitle: "Email triage", createdAt, content: "triage" }), /^\[Reminder "Email triage" · [^\]]+\]\ntriage$/);
-  assert.match(messageText({ fromAgentId: "me", kind: "notice", reminderTitle: null, createdAt, content: "x" }), /^\[Notice from hath · /);
+  const report = (kind: "helper_result" | "tool_result" | "watch" | "failure") => messageText({ fromAgentId: "me", kind, reminderTitle: null, createdAt, content: "x" });
+  assert.match(report("helper_result"), /^\[Helper · [^\]]+\]\nx$/);
+  assert.match(report("tool_result"), /^\[Tool result · /);
+  assert.match(report("watch"), /^\[Watch · /);
+  assert.match(report("failure"), /^\[Failure · /);
 });
 
 test("the Now line closes a step's tool results with the clock of the call it was newest in, and stays on that step", () => {

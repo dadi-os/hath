@@ -182,12 +182,12 @@ test("a due watch wakes the agent with facts about a task and an agent, and is d
   await runtime.waitUntilIdle();
 
   assert.equal((await handle.db.select().from(watches)).length, 0);
-  const notice = runtime.transcript.inboundAfter("waiter", 0).at(-1)!;
-  assert.match(notice.content, /^Your wait timed out after 30 minutes/);
-  assert.match(notice.content, /- task\/browser\/1 is working; it last did anything 12 minutes ago\./);
-  assert.match(notice.content, /- other: it has never acted; you have not messaged it\./);
+  const arrival = runtime.transcript.inboundAfter("waiter", 0).at(-1)!;
+  assert.match(arrival.content, /^Your wait timed out after 30 minutes/);
+  assert.match(arrival.content, /- task\/browser\/1 is working; it last did anything 12 minutes ago\./);
+  assert.match(arrival.content, /- other: it has never acted; you have not messaged it\./);
   assert.equal(dwar.agentCalls.length, 1);
-  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[Notice from hath [^\]]*\]\\nYour wait timed out/);
+  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[Watch · [^\]]*\]\\nYour wait timed out/);
 });
 
 test("a watch survives a runtime restart and still falls due", async () => {

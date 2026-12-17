@@ -58,10 +58,10 @@ function harness() {
   return { nas, dwar, runtime };
 }
 
-const notices = (runtime: ReturnType<typeof harness>["runtime"]) =>
-  runtime.transcript.inboundAfter("reporter", 0).filter((row) => row.kind === "notice");
+const reports = (runtime: ReturnType<typeof harness>["runtime"]) =>
+  runtime.transcript.inboundAfter("reporter", 0).filter((row) => row.kind === "helper_result");
 
-test("a helper report reaches the owning agent as a notice and wakes it, even though it was idle", async () => {
+test("a helper report reaches the owning agent as a helper result and wakes it, even though it was idle", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
   const { dwar, runtime } = harness();
@@ -69,13 +69,13 @@ test("a helper report reaches the owning agent as a notice and wakes it, even th
   await runtime.helperReports.handle(report());
   await runtime.waitUntilIdle();
 
-  const arrived = notices(runtime).at(-1);
+  const arrived = reports(runtime).at(-1);
   assert.equal(arrived?.fromAgentId, "reporter");
   assert.equal(arrived?.toAgentId, "reporter");
   assert.equal(arrived?.content, "Helper finished (task/browser/1):\nApplied to 3 roles.");
   assert.equal(dwar.agentCalls.length, 1, "the agent ran for it");
   const first = JSON.stringify(dwar.agentCalls[0]!.messages);
-  assert.match(first, /\[Notice from hath · [^\]]+\]\\nHelper finished \(task\/browser\/1\)/);
+  assert.match(first, /\[Helper · [^\]]+\]\\nHelper finished \(task\/browser\/1\)/);
   assert.match(first, /Applied to 3 roles\./);
 });
 
@@ -102,7 +102,7 @@ test("a report delivered twice, by the stream and by reconcile, is one message",
   await runtime.helperReports.handle(report());
   await runtime.waitUntilIdle();
 
-  assert.equal(notices(runtime).length, 1);
+  assert.equal(reports(runtime).length, 1);
   const [mark] = await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/1"));
   assert.equal(mark?.deliveredAt.toISOString(), "2026-10-29T14:00:00.000Z");
 });
@@ -117,7 +117,7 @@ test("after Nas restarts its numbering, a newer report with a lower seq is still
   await runtime.waitUntilIdle();
 
   assert.deepEqual(
-    notices(runtime).map((row) => row.content),
+    reports(runtime).map((row) => row.content),
     ["Helper finished (task/browser/1):\nfirst", "Helper finished (task/browser/1):\nsecond"],
   );
 });
@@ -135,7 +135,7 @@ test("reconcile after boot delivers the last report of every task that has none 
   await runtime.waitUntilIdle();
 
   assert.deepEqual(
-    notices(runtime).map((row) => row.content),
+    reports(runtime).map((row) => row.content),
     ["Helper finished (task/browser/1):\napplied", "Helper finished (task/terminal/2):\nbuilt"],
   );
 });
@@ -151,8 +151,8 @@ test("a report's files arrive as links in its text, and none is copied", async (
   );
   await runtime.waitUntilIdle();
 
-  const notice = notices(runtime)[0]!;
-  assert.ok(notice.content.endsWith("\n[receipt.pdf](box:///var/home/dadi/Inbox/Downloads/receipt.pdf)\n[gone.pdf](box:///var/home/dadi/Inbox/Downloads/gone.pdf)"));
+  const arrival = reports(runtime)[0]!;
+  assert.ok(arrival.content.endsWith("\n[receipt.pdf](box:///var/home/dadi/Inbox/Downloads/receipt.pdf)\n[gone.pdf](box:///var/home/dadi/Inbox/Downloads/gone.pdf)"));
   assert.equal(nas.readFileBytesCalls.length, 0);
   assert.equal(nas.writeFileCalls.length, 0);
 });
@@ -170,10 +170,10 @@ test("a report's detail file is linked ahead of its files, and its text stays wh
   );
   await runtime.waitUntilIdle();
 
-  const notice = notices(runtime)[0]!;
-  assert.ok(notice.content.includes(long), "the answer and its Not read line are never cut");
+  const arrival = reports(runtime)[0]!;
+  assert.ok(arrival.content.includes(long), "the answer and its Not read line are never cut");
   assert.ok(
-    notice.content.endsWith(
+    arrival.content.endsWith(
       "\n[detail-1.txt](box:///var/lib/dadi/.cache/dadi-helpers/task-browser-1/detail-1.txt)\n[receipt.pdf](box:///var/home/dadi/Inbox/Downloads/receipt.pdf)",
     ),
   );
@@ -190,7 +190,7 @@ test("a needs_input report and a failure say so, and a report for a missing agen
   await runtime.waitUntilIdle();
 
   assert.deepEqual(
-    notices(runtime).map((row) => row.content),
+    reports(runtime).map((row) => row.content),
     ["Helper needs something from you (task/browser/1):\nWhat is the code?", "Helper failed (task/browser/1):\nBlocked."],
   );
   const marked = await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/9"));
@@ -208,7 +208,7 @@ test("a stopped report names who stopped the helper only when Nas says, and neve
   await runtime.waitUntilIdle();
 
   assert.deepEqual(
-    notices(runtime).map((row) => row.content),
+    reports(runtime).map((row) => row.content),
     ["Helper stopped (task/browser/1):\nStopped.", "Helper stopped (by Ankur) (task/browser/1):\nStopped.", "Helper stopped (by hath) (task/browser/1):\nStopped."],
   );
 });
@@ -222,13 +222,13 @@ test("the stream is followed: a pushed report is delivered, and a dropped stream
   try {
     await waitFor(() => nas.streamOpen());
     nas.emit({ type: "helper_report", report: report() });
-    await waitFor(() => notices(runtime).length === 1);
+    await waitFor(() => reports(runtime).length === 1);
 
     const missed = report({ text: "while disconnected", at: "2026-10-29T16:00:00.000000000Z" });
     nas.tasks.set(missed.task, taskWith(missed));
     nas.dropStream(new Error("connection reset"));
     await waitFor(() => nas.opens() >= 2, 5_000);
-    await waitFor(() => notices(runtime).length === 2, 5_000);
+    await waitFor(() => reports(runtime).length === 2, 5_000);
   } finally {
     runtime.helperReports.stop();
     await runtime.waitUntilIdle();
@@ -269,7 +269,7 @@ test("a browser report names the tab to steer again and the new results read as 
   await runtime.waitUntilIdle();
 
   assert.deepEqual(
-    notices(runtime).map((row) => row.content),
+    reports(runtime).map((row) => row.content),
     [
       "Browser helper needs something from you (task/browser/1, tab t-0001):\n2FA code texted to ***3805",
       "Browser helper did not finish (task/browser/2, tab t-0001):\ndid not finish: act: ok",
@@ -288,7 +288,7 @@ test("an interrupted browser run of an agent whose steer was forgotten by a stop
   await runtime.helperReports.handle(report({ task: "task/browser/2", id: "2", state: "interrupted", tab: "t-2", text: "interrupted by Ankur", at: "2026-10-29T14:02:00.000000000Z" }));
   await runtime.waitUntilIdle();
 
-  assert.deepEqual(notices(runtime).map((row) => row.content), ["Browser helper was interrupted (task/browser/2, tab t-2):\ninterrupted by Ankur"]);
+  assert.deepEqual(reports(runtime).map((row) => row.content), ["Browser helper was interrupted (task/browser/2, tab t-2):\ninterrupted by Ankur"]);
   const marked = await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/1"));
   assert.equal(marked.length, 1, "the dropped report is still marked delivered");
 });
@@ -302,6 +302,6 @@ test("a report for a retired agent is marked delivered and wakes no one", async 
   await runtime.helperReports.handle(report({ state: "interrupted", tab: "t-1", text: "interrupted: the agent was retired" }));
   await runtime.waitUntilIdle();
 
-  assert.deepEqual(notices(runtime).map((row) => row.content), []);
+  assert.deepEqual(reports(runtime).map((row) => row.content), []);
   assert.equal((await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/1"))).length, 1);
 });

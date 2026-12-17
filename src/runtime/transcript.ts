@@ -13,7 +13,7 @@ export type TranscriptEntry = {
   fromAgentId: string | null;
   toAgentId: string | null;
   content: string;
-  /** A notice is hath's word to an agent and a reminder its own reminder firing; absent means message. */
+  /** A report kind is hath's word to an agent and a reminder its own reminder firing; absent means message. */
   kind?: MessageKind;
   /** The title of the reminder a `reminder` message is from; null or absent otherwise. */
   reminderTitle?: string | null;

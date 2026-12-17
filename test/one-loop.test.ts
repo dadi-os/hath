@@ -86,7 +86,7 @@ test("a stop drops the passes already queued for the agent, and something new st
   });
   await deliverUserMessage(runtime.deliver, agentId, "start");
   await until(() => dwar.agentCalls.length === 1);
-  const queued = await deliverAgentMessage(quiet(runtime), { fromAgentId: agentId, toAgentId: agentId, content: "queued", notice: "tool" });
+  const queued = await deliverAgentMessage(quiet(runtime), { fromAgentId: agentId, toAgentId: agentId, content: "queued", report: "tool_result" });
   runtime.enqueue(agentId, queued.seq);
   await runtime.stop(agentId, "ankur");
   await runtime.waitUntilIdle();

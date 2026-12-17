@@ -71,13 +71,13 @@ test("boot recovery finds unhandled messages: it tells an agent cut recently mid
   };
   await recoverInterruptedWork(deps);
 
-  const notices = await handle.db.select().from(messages).where(and(eq(messages.toAgentId, cutId), eq(messages.kind, "notice")));
-  assert.equal(notices.length, 1);
-  assert.deepEqual([notices[0]?.kind, notices[0]?.fromAgentId], ["notice", cutId], "the notice is the agent's own, from hath");
-  assert.match(notices[0]!.content, /^Hath restarted while you were working/);
-  assert.match(notices[0]!.content, /started browser_click .* may or may not have run/);
+  const reports = await handle.db.select().from(messages).where(and(eq(messages.toAgentId, cutId), eq(messages.kind, "failure")));
+  assert.equal(reports.length, 1);
+  assert.deepEqual([reports[0]?.kind, reports[0]?.fromAgentId], ["failure", cutId], "the failure report is the agent's own, from hath");
+  assert.match(reports[0]!.content, /^Hath restarted while you were working/);
+  assert.match(reports[0]!.content, /started browser_click .* may or may not have run/);
   assert.deepEqual(woken.filter(([id]) => id !== cutId), [[waitingId, waitingSeq]], "only the work that had not stepped is queued again");
-  assert.equal((await handle.db.select().from(messages).where(and(eq(messages.toAgentId, staleId), eq(messages.kind, "notice")))).length, 0);
+  assert.equal((await handle.db.select().from(messages).where(and(eq(messages.toAgentId, staleId), eq(messages.kind, "failure")))).length, 0);
   const failures = await handle.db.select({ agentId: agentLogs.agentId, payload: agentLogs.payload }).from(agentLogs).where(eq(agentLogs.event, "failure"));
   assert.deepEqual(
     failures.map((row) => row.agentId).sort(),
@@ -93,6 +93,6 @@ test("boot recovery finds unhandled messages: it tells an agent cut recently mid
 
   woken.length = 0;
   await recoverInterruptedWork(deps);
-  assert.equal((await handle.db.select().from(messages).where(and(eq(messages.toAgentId, cutId), eq(messages.kind, "notice")))).length, 1, "a second boot sends no second notice");
+  assert.equal((await handle.db.select().from(messages).where(and(eq(messages.toAgentId, cutId), eq(messages.kind, "failure")))).length, 1, "a second boot sends no second report");
   assert.equal((await handle.db.select().from(agentLogs).where(eq(agentLogs.event, "failure"))).length, 2);
 });

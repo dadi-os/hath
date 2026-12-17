@@ -54,7 +54,7 @@ export async function runInBackground(
       });
       if (result !== null) {
         const content = await resultMessage(ctx, call, result);
-        await rewake(deliverDeps(ctx), agentId, { content, notice: "tool" });
+        await rewake(deliverDeps(ctx), agentId, { content, kind: "tool_result" });
       }
       await ctx.db.delete(pendingAsync).where(eq(pendingAsync.id, call.id));
     })(),
@@ -98,7 +98,7 @@ export async function reportLostAsync(deps: DeliverDeps): Promise<number> {
   for (const call of lost) {
     await rewake(deps, call.agentId, {
       content: `Result of ${call.toolName} (${call.id}) lost: hath restarted while it was running, so it may or may not have taken effect. Check what it was for, and run it again if it still matters.`,
-      notice: "tool",
+      kind: "tool_result",
     });
     await deps.db.delete(pendingAsync).where(eq(pendingAsync.id, call.id));
   }

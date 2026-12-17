@@ -8,10 +8,10 @@ The agent's history is one sequence of **units** in time order:
 
 - a **thread message**: a message of kind `message` between Ankur and the agent, either way; the router's sends count as Ankur's;
 - a **turn**: one model call of the agent (thinking, text, tool calls);
-- an **arrival**: a message that reached the agent and is no thread message: another agent's message, a reminder firing, Hath's notice;
+- an **arrival**: a message that reached the agent and is no thread message: another agent's message, a reminder firing, or one of Hath's reports (`helper_result`, `tool_result`, `watch`, `failure`);
 - a **failure**: the agent's work stopped on an error (a failed model call, or a Hath restart that cut it).
 
-Thread messages split the history: everything between two adjacent thread messages is one **work block**, and the block after the newest message is the **trailing block**, which grows while the agent works. Every unit lands by its own time. Ankur's message that arrives while the agent works starts a new block, and so does the agent's own message to him: what the agent does after either lands after it. At the same microsecond, messages (thread messages and arrivals, by `seq`) come before turns, and turns before failures. Messages between agents that the agent sent, utterances to the router and notices to other agents are never in its thread.
+Thread messages split the history: everything between two adjacent thread messages is one **work block**, and the block after the newest message is the **trailing block**, which grows while the agent works. Every unit lands by its own time. Ankur's message that arrives while the agent works starts a new block, and so does the agent's own message to him: what the agent does after either lands after it. At the same microsecond, messages (thread messages and arrivals, by `seq`) come before turns, and turns before failures. Messages between agents that the agent sent, utterances to the router and reports to other agents are never in its thread.
 
 ## `GET /agents/:id/thread?limit&before`
 
@@ -56,7 +56,7 @@ type WorkEntry =
 type InFlight = { step: number; thinking: string; started_at: string };
 ```
 
-`MessageRecord` is the shape `GET /agents/:id/messages` uses: `{ id, seq, kind, from_agent_id, to_agent_id, content, reminder_title, created_at }`. A reminder firing is an arrival (an entry of `type: "message"` inside its work block, `kind: "reminder"`, `content` the note) whose `reminder_title` is the plain title the reminder is called ("Weekly content batch"), or null when it had none; it is null on every other kind. A client shows the title, not the note, as the reminder's line, outside the "worked for" summary.
+`MessageRecord` is the shape `GET /agents/:id/messages` uses: `{ id, seq, kind, from_agent_id, to_agent_id, content, reminder_title, created_at }`. A reminder firing is an arrival (an entry of `type: "message"` inside its work block, `kind: "reminder"`, `content` the note) whose `reminder_title` is the plain title the reminder is called ("Weekly content batch"), or null when it had none; it is null on every other kind. A client shows the title, not the note, as the reminder's line, outside the "worked for" summary. The other arrivals of Hath's own (`helper_result`, `tool_result`, `watch`, `failure`) carry their text in `content` (a `failure`'s is its reason); a client shows them quietly and inline, a `failure` in a muted tint.
 
 ### Pages
 
@@ -92,7 +92,7 @@ Every item has a key: a message its `seq`, a work block its `id`, an entry its b
 
 | event | payload | client does |
 | --- | --- | --- |
-| `message` | `{ agent_id, from_agent_id, to_agent_id, content, seq, kind?, at }` | a thread message (kind absent, one party null) closes the trailing block: refetch the newest page |
+| `message` | `{ agent_id, from_agent_id, to_agent_id, content, seq, kind?, at }` (`kind` on every kind but `message`) | a thread message (kind absent, one party null) closes the trailing block: refetch the newest page |
 | `work_changed` | `{ agent_id, at }` | refetch the newest page. Sent at most once a second per agent while it works (a turn or tool result written, something reached it, work began) and at once when it goes idle |
 | `agent_thought` | `{ agent_id, step, text, thinking, seq, reset?, at }` | the live thinking of the model call in flight (see below) |
 | `agent_presence` | `{ agent_id, presence, at }` | the agent's live status (README, Presence) |

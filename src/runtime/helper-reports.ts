@@ -148,7 +148,7 @@ export class HelperReports {
     }
     await rewake(this.deps.deliver, report.agent_id, {
       content: [`${HEADLINES[report.state]}${stoppedBy(report)} (${report.task}${tabOf(report)}):`, report.text, ...links].join("\n"),
-      notice: "helper",
+      kind: "helper_result",
     });
     await takeWatch(db, report.agent_id, report.task);
     this.deps.deliver.events.emit({ type: "sessions_changed", at: new Date().toISOString() });

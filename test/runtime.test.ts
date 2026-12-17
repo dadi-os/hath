@@ -1432,7 +1432,7 @@ test("a pass that fails on Ankur's message sends him nothing: hath logs its own 
   await runtime.waitUntilIdle();
 
   const sent = await handle.db.select().from(messages).where(eq(messages.fromAgentId, childId));
-  assert.deepEqual(sent, [], "no notice, no message to Ankur");
+  assert.deepEqual(sent, [], "no report, no message to Ankur");
 });
 
 test("an agent that fails sends Ankur nothing", async () => {
@@ -1497,7 +1497,7 @@ test("the same failure on every pass is reported once to a waiting agent until a
   const deps = runtime.deliver;
   const watch = () => handle.db.insert(watches).values({ agentId: requesterId, targets: [childId], dueAt: new Date(Date.now() + 3_600_000) }).onConflictDoNothing();
   const reports = async () =>
-    (await handle.db.select().from(messages).where(eq(messages.fromAgentId, childId))).filter((m) => m.kind === "notice").length;
+    (await handle.db.select().from(messages).where(eq(messages.fromAgentId, childId))).filter((m) => m.kind === "failure").length;
 
   await watch();
   await deliverAgentMessage(deps, { fromAgentId: requesterId, toAgentId: childId, content: "status?" });

@@ -550,7 +550,7 @@ test("POST /agents/:id/read marks a thread read across devices and /threads coun
     fromAgentId: agentId,
     toAgentId: null,
     content: "run failed",
-    kind: "notice",
+    kind: "failure",
   });
 
   type Thread = { agent_id: string; unread: number; read_seq: number | null };

@@ -7,9 +7,10 @@
  */
 
 import type { TranscriptEntry } from "./transcript.js";
-import { deliverAgentMessage, type DeliverDeps, type NoticeKind } from "./deliver.js";
+import type { ReportKind } from "../types/domain.js";
+import { deliverAgentMessage, type DeliverDeps } from "./deliver.js";
 
-/** rewake records `content` for `agentId` as a notice of kind `notice` and wakes it. */
-export function rewake(deps: DeliverDeps, agentId: string, args: { content: string; notice: Extract<NoticeKind, "helper" | "tool" | "wait" | "work_interrupted"> }): Promise<TranscriptEntry> {
-  return deliverAgentMessage(deps, { fromAgentId: agentId, toAgentId: agentId, content: args.content, notice: args.notice });
+/** rewake records `content` for `agentId` as a report of `kind`, from the agent to itself, and wakes it. */
+export function rewake(deps: DeliverDeps, agentId: string, args: { content: string; kind: ReportKind }): Promise<TranscriptEntry> {
+  return deliverAgentMessage(deps, { fromAgentId: agentId, toAgentId: agentId, content: args.content, report: args.kind });
 }

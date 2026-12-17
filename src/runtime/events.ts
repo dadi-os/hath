@@ -15,7 +15,7 @@ export type RuntimeEvent =
       to_agent_id: string | null;
       content: string;
       seq: number;
-      /** Left out on a message someone wrote: `notice` for hath's word, `reminder` for a reminder firing. */
+      /** Left out on a message someone wrote: a report kind for hath's word, `reminder` for a reminder firing. */
       kind?: MessageKind;
       at: string;
     }

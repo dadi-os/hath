@@ -3,15 +3,8 @@ import { insertMessage } from "../db/messages.js";
 import type { EventBus } from "./events.js";
 import type { WorkFeed } from "./work-feed.js";
 import { resetWaitChecks, takeWatch } from "./watches.js";
+import type { ReportKind } from "../types/domain.js";
 import type { TranscriptEntry, TranscriptStore } from "./transcript.js";
-
-/**
- * What a notice is about: work that failed, work a restart cut short, one of the agent's
- * browser or terminal helpers that finished, stopped, or needs an answer, the result of one of
- * its async tool calls, or a wait that timed out (the last four sent from the agent to itself,
- * see rewake.ts). A notice is hath's word, never chat, and never sent to Ankur.
- */
-export type NoticeKind = "work_failed" | "work_interrupted" | "helper" | "tool" | "wait";
 
 export type DeliverDeps = {
   db: Db;
@@ -50,8 +43,8 @@ export async function deliverUserMessage(deps: DeliverDeps, toAgentId: string, c
 }
 
 /**
- * Persist an agent → agent|Ankur message, hath's notice, or a reminder firing. Shared by send,
- * the reminder scheduler and hath's notices. Caller checks agent existence/active before calling.
+ * Persist an agent → agent|Ankur message, one of hath's reports, or a reminder firing. Shared by send,
+ * the reminder scheduler and hath's reports. Caller checks agent existence/active before calling.
  * A message to an agent wakes it.
  */
 export async function deliverAgentMessage(
@@ -60,8 +53,8 @@ export async function deliverAgentMessage(
     fromAgentId: string;
     toAgentId: string | null;
     content: string;
-    /** Set for hath's notice to an agent, instead of a message it wrote. */
-    notice?: NoticeKind;
+    /** Set for hath's report to an agent (never sent to Ankur), instead of a message it wrote. */
+    report?: ReportKind;
     /** Set for a reminder firing (from the agent to itself): the reminder's title, null when it has none. */
     reminder?: { title: string | null };
   },
@@ -70,13 +63,13 @@ export async function deliverAgentMessage(
     fromAgentId: args.fromAgentId,
     toAgentId: args.toAgentId,
     content: args.content,
-    ...(args.notice !== undefined ? { kind: "notice" as const } : {}),
+    ...(args.report !== undefined ? { kind: args.report } : {}),
     ...(args.reminder !== undefined ? { kind: "reminder" as const, reminderTitle: args.reminder.title } : {}),
   });
   deps.transcript.ingest(row);
   if (row.toAgentId !== null) {
     await takeWatch(deps.db, row.toAgentId, args.fromAgentId);
-    if (args.notice !== "wait") {
+    if (args.report !== "watch") {
       await resetWaitChecks(deps.db, row.toAgentId);
     }
     deps.enqueue(row.toAgentId, row.seq);
@@ -89,8 +82,7 @@ export async function deliverAgentMessage(
     to_agent_id: row.toAgentId,
     content: row.content,
     seq: row.seq,
-    ...(row.kind === "notice" ? { kind: "notice" as const } : {}),
-    ...(row.kind === "reminder" ? { kind: "reminder" as const } : {}),
+    ...(row.kind !== "message" ? { kind: row.kind } : {}),
     at: row.createdAt.toISOString(),
   });
   return row;

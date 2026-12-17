@@ -14,10 +14,10 @@ test("an agent's message to Ankur is a notification, id and preview included", (
   assert.deepEqual(notificationOf(message({})), { type: "notification", id: "finance-specialist:7", agent_id: "finance-specialist", seq: 7, text: "Rent posted.", at });
 });
 
-test("nothing else notifies: his own message, an agent-to-agent message, a notice, a reminder firing, other events", () => {
+test("nothing else notifies: his own message, an agent-to-agent message, a hath report, a reminder firing, other events", () => {
   assert.equal(notificationOf(message({ from_agent_id: null })), null);
   assert.equal(notificationOf(message({ to_agent_id: "other-agent" })), null);
-  assert.equal(notificationOf(message({ kind: "notice", to_agent_id: "finance-specialist" })), null);
+  assert.equal(notificationOf(message({ kind: "helper_result", to_agent_id: "finance-specialist" })), null);
   assert.equal(notificationOf(message({ kind: "reminder", to_agent_id: "finance-specialist" })), null);
   assert.equal(notificationOf({ type: "work_changed", agent_id: "finance-specialist", at }), null);
   assert.equal(notificationOf(message({ content: " ```\n``` " })), null);

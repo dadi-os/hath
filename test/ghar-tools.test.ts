@@ -151,6 +151,6 @@ test("a slow control run returns pending, then its answer wakes the agent that a
   assert.equal((await handle.db.select().from(pendingAsync)).length, 0);
   assert.match(runtime.transcript.inboundAfter(agentId, 0).at(-1)!.content, /^Result of control_device \(cd3\), done:\n.*Garage door is closed\./);
   assert.equal(dwar.agentCalls.length, 1, "the agent woke for the answer");
-  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[Notice from hath [^\]]*\]\\nResult of control_device \(cd3\)/);
+  assert.match(JSON.stringify(dwar.agentCalls[0]!.messages), /\[Tool result · [^\]]*\]\\nResult of control_device \(cd3\)/);
 });
 

@@ -1,6 +1,6 @@
 /**
  * What is a notification. One rule for every client: a message an agent wrote to Ankur. Nothing
- * else notifies: notices and reminder firings go to agents, and presence, thoughts and work are
+ * else notifies: hath's reports and reminder firings go to agents, and presence, thoughts and work are
  * live state a client already shows. Clients deliver it their own way (Thaali's native
  * notification, the iPhone's push) and clear it when the thread is read.
  */

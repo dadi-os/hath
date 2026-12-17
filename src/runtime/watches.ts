@@ -14,7 +14,7 @@ import { parseTaskAddress } from "../tools/helper/tasks.js";
 import type { DeliverDeps } from "./deliver.js";
 import { pendingItems, pendingTargets } from "./pending.js";
 import { rewake } from "./rewake.js";
-import { nextWaitMinutes, timeoutNotice } from "./wait-backoff.js";
+import { nextWaitMinutes, timeoutMessage } from "./wait-backoff.js";
 import type { RuntimeLog } from "./engine.js";
 
 /** The agent's watch, if it has one. */
@@ -113,8 +113,8 @@ export async function checkDueWatches(deps: WatchDeps, now = new Date()): Promis
       "wait timed out with nothing new",
     );
     await rewake(deps.deliver, watch.agentId, {
-      content: timeoutNotice({ waited, facts, check, limit: deps.backoff.length, next }),
-      notice: "wait",
+      content: timeoutMessage({ waited, facts, check, limit: deps.backoff.length, next }),
+      kind: "watch",
     });
   }
 }

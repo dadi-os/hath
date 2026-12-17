@@ -14,8 +14,8 @@ export function nextWaitMinutes(schedule: readonly number[], emptyCheckIns: numb
   return schedule[emptyCheckIns] ?? null;
 }
 
-/** timeoutNotice is the wake message of a wait that timed out: `check` is this check-in's number, `next` the delay of the wait that follows, or null when none will. */
-export function timeoutNotice(args: { waited: number; facts: string[]; check: number; limit: number; next: number | null }): string {
+/** timeoutMessage is the wake message of a wait that timed out: `check` is this check-in's number, `next` the delay of the wait that follows, or null when none will. */
+export function timeoutMessage(args: { waited: number; facts: string[]; check: number; limit: number; next: number | null }): string {
   const follow =
     args.next === null
       ? "This was the last check-in: no further wait is armed, and only a reply, a report, a message or a reminder wakes you for this."

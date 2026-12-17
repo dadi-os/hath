@@ -7,7 +7,7 @@ import { agentLogs, messages } from "../src/db/schema.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { TOOL_RESULT_MAX_CHARS } from "../src/serialize.js";
 import { encodeCursor } from "../src/timeline.js";
-import type { ThreadItem, WorkEntry, WorkItem } from "../src/types/domain.js";
+import type { MessageKind, ThreadItem, WorkEntry, WorkItem } from "../src/types/domain.js";
 import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, silentLog, testConfig } from "./helpers.js";
 
 const config = testConfig();
@@ -31,7 +31,7 @@ async function appWith() {
 /** A fixed past moment plus `seconds`. */
 const at = (seconds: number) => new Date(Date.parse("2026-11-20T10:00:00Z") + seconds * 1000);
 
-async function message(args: { from: string | null; to: string | null; content: string; seconds: number; kind?: "message" | "notice" | "reminder" }) {
+async function message(args: { from: string | null; to: string | null; content: string; seconds: number; kind?: MessageKind }) {
   const [row] = await handle.db
     .insert(messages)
     .values({

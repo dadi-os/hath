@@ -16,7 +16,7 @@ export async function insertMessage(
     fromAgentId: string | null;
     toAgentId: string | null;
     content: string;
-    /** `notice` for hath's word, `reminder` for a reminder firing; message when left out. */
+    /** a report kind for hath's word, `reminder` for a reminder firing; message when left out. */
     kind?: MessageKind;
     /** The reminder's title, on a `reminder` message that has one. */
     reminderTitle?: string | null;
@@ -84,7 +84,7 @@ export type ThreadSummary = {
   last_message: string;
   last_at: string;
   from_user: boolean;
-  /** The agent's messages to Ankur after `read_seq`; notices are not counted. */
+  /** The agent's messages to Ankur after `read_seq`; hath's reports are not counted. */
   unread: number;
   /** The last message Ankur has read in this thread; null until he reads it. */
   read_seq: number | null;
@@ -199,7 +199,7 @@ export type HumanMessageRecord = {
   from_agent_id: string | null;
   to_agent_id: string | null;
   content: string;
-  /** notice: hath's word, shown as a system line, never as the agent's message. */
+  /** a report kind: hath's word, shown quietly, never as the agent's message. */
   kind: MessageKind;
   created_at: string;
 };

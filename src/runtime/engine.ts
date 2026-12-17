@@ -370,7 +370,7 @@ export function createRuntime(opts: {
 
   /**
    * reportFailure tells every agent waiting on the failed one that its work stopped, as a
-   * notice that wakes it, so it does not wait on a dead worker. Ankur never gets one: hath's
+   * failure report that wakes it, so it does not wait on a dead worker. Ankur never gets one: hath's
    * failures are its own to log, never his to read. Tool errors never get here: they come back
    * to the model as tool results.
    */
@@ -381,7 +381,7 @@ export function createRuntime(opts: {
         fromAgentId: agentId,
         toAgentId: watcher.agentId,
         content: `${agentId} stopped before finishing because of an error: ${message}. Work after its last update was not done; message ${agentId} to try again.`,
-        notice: "work_failed",
+        report: "failure",
       });
     }
   }
