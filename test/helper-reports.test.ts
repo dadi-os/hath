@@ -261,6 +261,7 @@ test("a browser report names the tab to steer again and the new results read as 
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
   const { runtime } = harness();
+  await handle.db.insert(helperSteers).values({ task: "task/browser/3", agentId: "reporter", message: "go" });
 
   await runtime.helperReports.handle(report({ state: "needs", tab: "t-0001", text: "2FA code texted to ***3805", at: "2026-10-29T14:01:00.000000000Z" }));
   await runtime.helperReports.handle(report({ task: "task/browser/2", id: "2", state: "did_not_finish", tab: "t-0001", text: "did not finish: act: ok", at: "2026-10-29T14:02:00.000000000Z" }));
