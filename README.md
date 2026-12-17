@@ -171,7 +171,7 @@ Browser and terminal work is done by helpers in Nas (`nas/service/helpers`), not
 
 | tool | Nas route | notes |
 | --- | --- | --- |
-| `steer_browser({id?, message, workspace?, tab?})` | `POST /tasks/browser` or `POST /tasks/browser/{id}/steer` | no id starts a task; an id steers it, waking it if asleep; returns `{ id }` at once; no `workspace` or `tab` opens a new tab in the agent's own workspace, `workspace` opens it there, `tab` attaches to that tab |
+| `steer_browser({id?, message})` | `POST /tasks/browser` or `POST /tasks/browser/{id}/steer` | no id starts a task; an id steers it, waking it if asleep; returns `{ id }` at once; a new task opens its tab in the agent's own workspace |
 | `steer_terminal({id?, message, workdir?})` | `POST /tasks/terminal` or `.../{id}/steer` | the same; `workdir` is the new task's starting directory |
 | `stop_task({id})` | `POST /tasks/{kind}/{id}/halt` | halts one task; a later steer revives it with its history; recorded as a `stop` activity row |
 | `list_browsers` / `list_terminals` | `GET /tasks` | the caller's own tasks (`all: true` for everyone's, with owner): id, status (stopped included), purpose, current page or directory, minutes idle |

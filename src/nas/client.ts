@@ -158,7 +158,7 @@ export type NasEvent = { type: "helper_report"; report: HelperReport } | { type:
 /** A helper task as Nas lists it. */
 export type HelperTask = z.infer<typeof taskSchema>;
 /** What starts a helper task, or steers a running one. */
-export type TaskRequest = { agent_id: string; message: string; cwd?: string; workspace?: string; tab?: string };
+export type TaskRequest = { agent_id: string; message: string; cwd?: string };
 export type ExecRequest = {
   command: string;
   timeout_seconds?: number;

@@ -29,10 +29,6 @@ function taskId(kind: TaskKind, id: string): string | null {
 
 const steerInput = z.object({ id: z.string().min(1).optional(), message: z.string().min(1) }).strict();
 
-const steerBrowserInput = steerInput
-  .extend({ workspace: z.string().min(1).optional(), tab: z.string().min(1).optional() })
-  .strict();
-
 const steerTerminalInput = steerInput
   .extend({ workdir: z.string().refine((path) => path.startsWith("/"), "workdir must be an absolute path").optional() })
   .strict();
@@ -46,8 +42,8 @@ const idProperty = (kind: TaskKind) => ({
 export const steerBrowser = defineTool({
   name: "steer_browser",
   description:
-    "Get work done in a real browser and carry on: it returns { id } at once, and when the helper has finished, needs something from you, failed, or was stopped, its report arrives as a message that wakes you: the answer, a line for each source it could not read, and a link to its detail file and any downloads. With no id it starts a new task on message, in a new tab in your own workspace. With an id it steers that task, waking it if asleep or stopped; its tabs, sign-ins and history are as they were. Give tab to attach the task to one of the tabs you can steer into, or workspace to open its new tab in that workspace instead. One agent steers a task: the one that started it; the newest steer governs. A task idle for a day is forgotten and its id errors, so start a new one. While Ankur has taken a task over (it shows paused) your steer is held until he hands it back. The helper signs in from the vault, clicks, fills and submits forms, downloads and uses as many tabs as it needs. Use it for anything behind a sign-in or that needs clicking, forms or several steps; web_search and web_fetch answer public pages at once. list_browsers shows your open tasks: reuse one instead of starting another.",
-  input: steerBrowserInput,
+    "Get work done in a real browser and carry on: it returns { id } at once, and when the helper has finished, needs something from you, failed, or was stopped, its report arrives as a message that wakes you: the answer, a line for each source it could not read, and a link to its detail file and any downloads. With no id it starts a new task on message, in a new tab in your own workspace. With an id it steers that task, waking it if asleep or stopped; its tabs, sign-ins and history are as they were. One agent steers a task: the one that started it; the newest steer governs. A task idle for a day is forgotten and its id errors, so start a new one. While Ankur has taken a task over (it shows paused) your steer is held until he hands it back. The helper signs in from the vault, clicks, fills and submits forms, downloads and uses as many tabs as it needs. Use it for anything behind a sign-in or that needs clicking, forms or several steps; web_search and web_fetch answer public pages at once. list_browsers shows your open tasks: reuse one instead of starting another.",
+  input: steerInput,
   inputSchema: {
     type: "object",
     additionalProperties: false,
@@ -58,19 +54,13 @@ export const steerBrowser = defineTool({
         type: "string",
         description: "The outcome, the site or repo, what to bring back, text that must go out exactly as approved, and Ankur's words when the work rests on them; or the next step, correction or answer for a task already running. The helper already knows how to sign in, that a question is read-only, the shape of its report and which time zone a site shows: never repeat those.",
       },
-      workspace: { type: "string", description: "The id of a workspace to open the task's new tab in (default your own workspace)" },
-      tab: { type: "string", description: "The id of a tab to attach the task to" },
     },
   },
   async handler(ctx, parsed) {
     if (ctx.callerId === null) {
       return failWithoutAgentIdentity();
     }
-    return steer(ctx, "browser", parsed.id, { agent_id: ctx.callerId,
-      message: parsed.message,
-      ...(parsed.workspace !== undefined ? { workspace: parsed.workspace } : {}),
-      ...(parsed.tab !== undefined ? { tab: parsed.tab } : {}),
-    });
+    return steer(ctx, "browser", parsed.id, { agent_id: ctx.callerId, message: parsed.message });
   },
 });
 
@@ -175,7 +165,7 @@ const stopTaskInput = z.object({ id: z.string().min(1) }).strict();
 export const stopTask = defineTool({
   name: "stop_task",
   description:
-    "Stop one browser or terminal task: its helper ends where it is and, for a browser, its tabs are closed, for a terminal, its shell. A later steer to the same id revives it with its history. Use it for a stop or an objection from whoever asked for the work, or to end your own task, then say what is halted. Stop only tasks you started.",
+    "Stop one browser or terminal task: its helper ends where it is, and its tabs (browser) or shell (terminal) are closed. A later steer to the same id revives it with its history. Use it for a stop or an objection from whoever asked for the work, or to end your own task, then say what is halted. Stop only tasks you started.",
   input: stopTaskInput,
   inputSchema: {
     type: "object",
