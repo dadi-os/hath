@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { migrate } from "../src/db/migrate.js";
-import { agentActivity, deliveredReports, watches } from "../src/db/schema.js";
+import { agentActivity, deliveredReports, helperSteers, watches } from "../src/db/schema.js";
 import type { HelperReport } from "../src/nas/client.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { insertAgent, mockDwar, mockGhar, mockNas, mockYaad, openTestDb, resetRuntime, silentLog, testConfig, yieldTurn } from "./helpers.js";
@@ -275,4 +275,19 @@ test("a browser report names the tab to steer again and the new results read as 
       "Browser helper was interrupted (task/browser/3, tab t-0001):\ninterrupted by Ankur",
     ],
   );
+});
+
+test("an interrupted browser run of an agent whose steer was forgotten by a stop is not delivered, but Ankur's interrupt is", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
+  const { runtime } = harness();
+  await handle.db.insert(helperSteers).values({ task: "task/browser/2", agentId: "reporter", message: "go" });
+
+  await runtime.helperReports.handle(report({ task: "task/browser/1", id: "1", state: "interrupted", tab: "t-1", text: "interrupted by Ankur", at: "2026-10-29T14:01:00.000000000Z" }));
+  await runtime.helperReports.handle(report({ task: "task/browser/2", id: "2", state: "interrupted", tab: "t-2", text: "interrupted by Ankur", at: "2026-10-29T14:02:00.000000000Z" }));
+  await runtime.waitUntilIdle();
+
+  assert.deepEqual(notices(runtime).map((row) => row.content), ["Browser helper was interrupted (task/browser/2, tab t-2):\ninterrupted by Ankur"]);
+  const marked = await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/1"));
+  assert.equal(marked.length, 1, "the dropped report is still marked delivered");
 });

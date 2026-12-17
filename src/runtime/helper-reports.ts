@@ -14,7 +14,7 @@
 
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { agents, deliveredReports } from "../db/schema.js";
+import { agents, deliveredReports, helperSteers } from "../db/schema.js";
 import type { HelperReport, NasClient } from "../nas/client.js";
 import { boxLink } from "./box-link.js";
 import type { DeliverDeps } from "./deliver.js";
@@ -122,6 +122,8 @@ export class HelperReports {
         { code: "helper_report_orphaned", task: report.task, agent_id: report.agent_id },
         "helper report for an agent that does not exist; dropped",
       );
+    } else if (report.task.startsWith("task/browser/") && report.state === "interrupted" && !(await this.steered(db, report))) {
+      this.deps.log.info({ task: report.task, agent_id: report.agent_id }, "interrupted browser run of a stopped agent; not delivered");
     } else {
       await this.deliver(db, report);
     }
@@ -129,6 +131,12 @@ export class HelperReports {
       .insert(deliveredReports)
       .values({ task: report.task, deliveredAt: at })
       .onConflictDoUpdate({ target: deliveredReports.task, set: { deliveredAt: at } });
+  }
+
+  /** steered is whether the agent's steer of this task is still remembered; a stop of the agent forgets it. */
+  private async steered(db: Db, report: HelperReport): Promise<boolean> {
+    const [row] = await db.select({ task: helperSteers.task }).from(helperSteers).where(eq(helperSteers.task, report.task));
+    return row !== undefined;
   }
 
   private async deliver(db: Db, report: HelperReport): Promise<void> {

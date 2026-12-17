@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { and, eq } from "drizzle-orm";
 import { buildApp } from "../src/app.js";
 import { migrate } from "../src/db/migrate.js";
-import { agentActivity, agentLogs, agents, messages, reminders } from "../src/db/schema.js";
+import { agentActivity, agentLogs, agents, helperSteers, messages, reminders } from "../src/db/schema.js";
 import { deliverAgentMessage, deliverUserMessage } from "../src/runtime/deliver.js";
 import { createRuntime } from "../src/runtime/engine.js";
 import { executeTool } from "../src/runtime/tools.js";
@@ -59,11 +59,13 @@ test("stopping an agent halts every working helper it steered, drops its watch, 
   try {
     const res = await app.inject({ method: "POST", url: `/agents/${agentId}/stop` });
     assert.equal(res.statusCode, 200, res.body);
-    assert.deepEqual(res.json(), { stopped_tasks: ["task/terminal/1"], halt_failed: [] });
+    assert.deepEqual(res.json(), { stopped_tasks: ["task/terminal/1", "task/browser/2"], halt_failed: [] });
   } finally {
     await app.close();
   }
-  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }], "only the working terminal task is halted; a browser run ends by itself");
+  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }], "only the working terminal task is halted");
+  assert.deepEqual(nas.interruptCalls, ["2"], "the working browser run is interrupted, not halted");
+  assert.equal((await handle.db.select().from(helperSteers).where(eq(helperSteers.task, "task/browser/2"))).length, 0, "its steer is forgotten, so its interrupted report does not wake the stopped agent");
   assert.equal((await handle.db.select().from(reminders).where(eq(reminders.agentId, agentId))).length, 1, "reminders are untouched");
   const [row] = await handle.db.select().from(agentActivity).where(and(eq(agentActivity.agentId, agentId), eq(agentActivity.kind, "stop")));
   assert.deepEqual([row?.subject, row?.digest], [agentId, "stopped by ankur"]);
