@@ -350,6 +350,7 @@ test("modify_agent_prompt saves nothing unless every edit matches exactly once",
 
 test("manage_agent retires without touching the prompt", async () => {
   await resetRuntime(handle.sql, handle.db, config);
+  const nas = mockNas();
   const selfId = await insertAgent(handle.db, {
     name: "solo",
     systemPrompt: "keep me",
@@ -359,7 +360,7 @@ test("manage_agent retires without touching the prompt", async () => {
     dwar: mockDwar({}),
     yaad: mockYaad(),
     ghar: mockGhar(),
-    nas: mockNas(),
+    nas,
     config,
     log: silentLog,
   });
@@ -371,6 +372,8 @@ test("manage_agent retires without touching the prompt", async () => {
   });
   assert.equal(result.isError, false);
   assert.deepEqual(JSON.parse(result.content), { agent_id: selfId, retired: true });
+  await runtime.waitUntilIdle();
+  assert.deepEqual(nas.removeAgentWorkspaceCalls, [selfId], "retiring tells Nas to remove the agent's workspace");
   const [row] = await handle.db.select().from(agents).where(eq(agents.id, selfId));
   assert.equal(row?.active, false);
   assert.equal(row?.systemPrompt, "keep me");

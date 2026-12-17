@@ -22,6 +22,7 @@ import {
 } from "../tools/shared.js";
 import type { DwarTool } from "../types/domain.js";
 import { MANAGE_AGENT, MODIFY_AGENT_PROMPT } from "../types/domain.js";
+import { removeAgentWorkspace } from "./agent-workspaces.js";
 import { descriptionSchema } from "./directory.js";
 
 const manageAgentInput = z
@@ -57,7 +58,7 @@ const modifyAgentPromptInput = z
 export const manageAgentTool: DwarTool = {
   name: MANAGE_AGENT,
   description:
-    "Retire yourself when your situation is over, or a direct child whose work is final (submitted, skipped, dropped, or the project finished); a parked child that waits on an answer stays active. retired true retires the agent: it stops running and cannot be messaged or changed. Never retire an agent to stop or control it: stopping is a message or stop_task. retired false reactivates a retired direct child with its prompt, tools and history intact, only to finish unfinished work; only its parent can. The prompt is untouched either way — change it with modify_agent_prompt.",
+    "Retire yourself when your situation is over, or a direct child whose work is final (submitted, skipped, dropped, or the project finished); a parked child that waits on an answer stays active. retired true retires the agent: it stops running and cannot be messaged or changed, and the browser workspace Nas keeps for it is deleted with its sign-ins (a reactivated agent starts with a fresh one). Never retire an agent to stop or control it: stopping is a message or stop_task. retired false reactivates a retired direct child with its prompt, tools and history intact, only to finish unfinished work; only its parent can. The prompt is untouched either way — change it with modify_agent_prompt.",
   input_schema: {
     type: "object",
     additionalProperties: false,
@@ -168,6 +169,10 @@ export async function runManageAgent(ctx: ToolContext, raw: unknown): Promise<To
     icon: target.icon,
     at: now.toISOString(),
   });
+
+  if (parsed.retired) {
+    ctx.background(removeAgentWorkspace(ctx, target.id));
+  }
 
   return ok({ agent_id: target.id, retired: parsed.retired });
 }

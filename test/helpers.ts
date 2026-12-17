@@ -17,6 +17,7 @@ import type {
   ListDevicesRequest,
 } from "../src/ghar/client.js";
 import type {
+  AgentWorkspace,
   EditFileRequest,
   ExecRequest,
   ExecResponse,
@@ -265,6 +266,9 @@ export function mockNas(opts: {
   editFileCalls: EditFileRequest[];
   globCalls: GlobRequest[];
   grepCalls: GrepRequest[];
+  /** Agent workspaces `listAgentWorkspaces` serves; `removeAgentWorkspace` deletes from it. */
+  agentWorkspaces: AgentWorkspace[];
+  removeAgentWorkspaceCalls: string[];
   /** Whether a stream from openReports is open. */
   streamOpen: () => boolean;
   /** Push an event to the open stream. */
@@ -290,6 +294,8 @@ export function mockNas(opts: {
   const editFileCalls: EditFileRequest[] = [];
   const globCalls: GlobRequest[] = [];
   const grepCalls: GrepRequest[] = [];
+  const agentWorkspaces: AgentWorkspace[] = [];
+  const removeAgentWorkspaceCalls: string[] = [];
   let counter = 0;
   let opens = 0;
   let push: ((event: NasEvent) => void) | undefined;
@@ -329,6 +335,8 @@ export function mockNas(opts: {
     editFileCalls,
     globCalls,
     grepCalls,
+    agentWorkspaces,
+    removeAgentWorkspaceCalls,
     streamOpen: () => push !== undefined,
     emit: (event) => push?.(event),
     dropStream: (error) => fail?.(error),
@@ -379,6 +387,18 @@ export function mockNas(opts: {
         throw new HathError(404, "not_found", `no task ${kind}/${id}`);
       }
       return task;
+    },
+    async listAgentWorkspaces() {
+      return [...agentWorkspaces];
+    },
+    async removeAgentWorkspace(agentId) {
+      removeAgentWorkspaceCalls.push(agentId);
+      const at = agentWorkspaces.findIndex((workspace) => workspace.agent_id === agentId);
+      if (at < 0) {
+        return { removed: false };
+      }
+      const [gone] = agentWorkspaces.splice(at, 1);
+      return { removed: true, workspace_id: gone?.workspace_id };
     },
     async openReports(signal) {
       opens += 1;

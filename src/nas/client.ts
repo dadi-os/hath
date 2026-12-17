@@ -81,6 +81,18 @@ const taskLogSchema: z.ZodType<HelperTaskLog> = z.object({
   next_seq: z.number().int().nullable(),
 });
 
+const agentWorkspacesSchema = z
+  .object({
+    agent_workspaces: z.array(
+      z.object({ agent_id: z.string().min(1), workspace_id: z.string().min(1), live: z.boolean() }).passthrough(),
+    ),
+  })
+  .passthrough();
+
+const agentWorkspaceRemovalSchema = z
+  .object({ removed: z.boolean(), workspace_id: z.string().min(1).optional() })
+  .passthrough();
+
 const terminalSchema = z.object({ id: z.string().min(1), cwd: z.string() }).passthrough();
 
 const execResponseSchema = z
@@ -155,6 +167,10 @@ const grepResponseSchema = z
 export type HelperReport = z.infer<typeof reportSchema>;
 /** What Nas's event stream carries that hath follows: a helper's report, or a change to the task list. */
 export type NasEvent = { type: "helper_report"; report: HelperReport } | { type: "changed" };
+/** An agent's browser workspace as Nas lists it. */
+export type AgentWorkspace = z.infer<typeof agentWorkspacesSchema>["agent_workspaces"][number];
+/** What removing an agent's workspace did: `removed` is false when the agent had none. */
+export type AgentWorkspaceRemoval = z.infer<typeof agentWorkspaceRemovalSchema>;
 /** A helper task as Nas lists it. */
 export type HelperTask = z.infer<typeof taskSchema>;
 /** What starts a helper task, or steers a running one. */
@@ -202,6 +218,13 @@ export type NasClient = {
    * the task being forgotten. Throws `not_found` when the task has no log.
    */
   getTaskLog: (kind: TaskKind, id: string, page: { afterSeq: number; limit: number }) => Promise<HelperTaskLog>;
+  /** Every browser workspace Nas keeps for an agent, live or not. */
+  listAgentWorkspaces: () => Promise<AgentWorkspace[]>;
+  /**
+   * Remove an agent's browser workspace with its tabs, sign-ins and profile folder, after halting the agent's browser tasks.
+   * Idempotent: an agent without one answers `removed: false`.
+   */
+  removeAgentWorkspace: (agentId: string) => Promise<AgentWorkspaceRemoval>;
   /**
    * Open Nas's event stream and resolve once it is connected, with every helper report
    * and task-list change that follows. The stream has no replay and ends, by throwing,
@@ -260,6 +283,11 @@ export function createNasClient(config: Config): NasClient {
     return parseResponse(schema, data);
   }
 
+  async function remove<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+    const data = await withRetry(config, () => http.delete(path).then((res) => res.data));
+    return parseResponse(schema, data);
+  }
+
   async function del(path: string): Promise<void> {
     await withRetry(config, () => http.delete(path).then((res) => res.data));
   }
@@ -274,6 +302,9 @@ export function createNasClient(config: Config): NasClient {
     haltTask: (kind, id) => post(`/tasks/${kind}/${encodeURIComponent(id)}/halt`, {}, taskSchema),
     getTaskLog: (kind, id, { afterSeq, limit }) =>
       get(`/tasks/${kind}/${encodeURIComponent(id)}/log`, taskLogSchema, { params: { after_seq: afterSeq, limit } }),
+    listAgentWorkspaces: async () => (await get("/web/agent-workspaces", agentWorkspacesSchema)).agent_workspaces,
+    removeAgentWorkspace: (agentId) =>
+      remove(`/web/agent-workspaces/${encodeURIComponent(agentId)}`, agentWorkspaceRemovalSchema),
     openReports: (signal) => openReportStream(signal),
     createTerminal: (cwd) => post("/terminals", omitUndefined({ cwd }), terminalSchema),
     closeTerminal: (id) => del(`/terminals/${encodeURIComponent(id)}`),
