@@ -1,6 +1,6 @@
 /**
- * Helper reports: what a browser or terminal helper in Nas hands back (done, needs_input,
- * failed) reaches the agent whose steer it answers, as a message that wakes it
+ * Helper reports: what a browser or terminal helper in Nas hands back (done, needs, needs_input,
+ * failed, did_not_finish, interrupted, stopped) reaches the agent whose steer it answers, as a message that wakes it
  * (see rewake.ts), with links to its detail file and to the files it names, which are already
  * files on the box.
  *
@@ -137,7 +137,7 @@ export class HelperReports {
       await recordActivity(db, { agentId: report.agent_id, ...siteReadRow(report) });
     }
     await rewake(this.deps.deliver, report.agent_id, {
-      content: [`${HEADLINES[report.state]}${stoppedBy(report)} (${report.task}):`, report.text, ...links].join("\n"),
+      content: [`${HEADLINES[report.state]}${stoppedBy(report)} (${report.task}${tabOf(report)}):`, report.text, ...links].join("\n"),
       notice: "helper",
     });
     await takeWatch(db, report.agent_id, report.task);
@@ -151,7 +151,15 @@ const HEADLINES: Record<HelperReport["state"], string> = {
   needs_input: "Helper needs something from you",
   failed: "Helper failed",
   stopped: "Helper stopped",
+  needs: "Browser helper needs something from you",
+  did_not_finish: "Browser helper did not finish",
+  interrupted: "Browser helper was interrupted",
 };
+
+/** A browser report's tab, as ", tab T": the handle to steer the same tab again; nothing for a terminal. */
+function tabOf(report: HelperReport): string {
+  return report.tab === undefined ? "" : `, tab ${report.tab}`;
+}
 
 /** The stopper a report names, as " (by X)", or nothing when Nas names none: hath never assumes it was Ankur. */
 function stoppedBy(report: HelperReport): string {

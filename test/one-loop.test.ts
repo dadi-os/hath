@@ -52,8 +52,8 @@ test("stopping an agent halts every working helper it steered, drops its watch, 
   const { runtime, nas } = harness();
   const ctx = runtime.toolContext(agentId);
   await executeTool(ctx, call("s1", "steer_terminal", { message: "reboot it" }));
-  const browser = JSON.parse((await executeTool(ctx, call("s2", "steer_browser", { message: "read it" }))).content).id as string;
-  nas.tasks.set(browser, { ...nas.tasks.get(browser)!, status: "idle" });
+  await executeTool(ctx, call("s2", "steer_browser", { message: "read it" }));
+  assert.equal(nas.tasks.get("task/browser/2")?.status, "working");
   await executeTool(ctx, call("r1", "set_reminder", { in: "1h", note: "check back" }));
   const app = await buildApp(config, { db: handle.db, sql: handle.sql, dwar: mockDwar({}), yaad: mockYaad(), ghar: mockGhar(), nas, runtime });
   try {
@@ -63,7 +63,7 @@ test("stopping an agent halts every working helper it steered, drops its watch, 
   } finally {
     await app.close();
   }
-  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }], "only the working task is halted");
+  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }], "only the working terminal task is halted; a browser run ends by itself");
   assert.equal((await handle.db.select().from(reminders).where(eq(reminders.agentId, agentId))).length, 1, "reminders are untouched");
   const [row] = await handle.db.select().from(agentActivity).where(and(eq(agentActivity.agentId, agentId), eq(agentActivity.kind, "stop")));
   assert.deepEqual([row?.subject, row?.digest], [agentId, "stopped by ankur"]);
@@ -102,14 +102,14 @@ test("stop_task halts one helper task and records the stop", async () => {
   const agentId = await insertAgent(handle.db, { id: "stop-task-agent", systemPrompt: "agent" });
   const { runtime, nas } = harness();
   const ctx = runtime.toolContext(agentId);
-  await executeTool(ctx, call("s1", "steer_browser", { message: "log in" }));
+  await executeTool(ctx, call("s1", "steer_terminal", { message: "log in" }));
 
-  const stopped = await executeTool(ctx, call("st1", "stop_task", { id: "task/browser/1" }));
+  const stopped = await executeTool(ctx, call("st1", "stop_task", { id: "task/terminal/1" }));
   assert.equal(stopped.isError, false, stopped.content);
-  assert.deepEqual(JSON.parse(stopped.content), { stopped: "task/browser/1", status: "stopped" });
-  assert.deepEqual(nas.haltTaskCalls, [{ kind: "browser", id: "1" }]);
+  assert.deepEqual(JSON.parse(stopped.content), { stopped: "task/terminal/1", status: "stopped" });
+  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }]);
   const [row] = await handle.db.select().from(agentActivity).where(and(eq(agentActivity.agentId, agentId), eq(agentActivity.kind, "stop")));
-  assert.equal(row?.subject, "task/browser/1");
+  assert.equal(row?.subject, "task/terminal/1");
   assert.equal((await executeTool(ctx, call("st2", "stop_task", { id: "browser/1" }))).isError, true);
 });
 

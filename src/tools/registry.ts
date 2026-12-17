@@ -8,7 +8,7 @@ import { getMessages } from "./hath/get-messages.js";
 import { webFetch, webSearch } from "./web/web.js";
 import { getDevice } from "./ghar/get-device.js";
 import { controlDevice } from "./ghar/control-device.js";
-import { listBrowsers, listTerminals, steerBrowser, steerTerminal, stopTask } from "./helper/tasks.js";
+import { listTerminals, steerBrowser, steerTerminal, stopTask } from "./helper/tasks.js";
 import { editFile, findFiles, readFile, writeFile } from "./files/files.js";
 
 /**
@@ -33,7 +33,6 @@ const definitions = [
   steerBrowser,
   steerTerminal,
   stopTask,
-  listBrowsers,
   listTerminals,
   readFile,
   findFiles,

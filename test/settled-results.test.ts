@@ -5,7 +5,7 @@ import { SETTLED_RESULT_MAX_CHARS } from "../src/runtime/window.js";
 import { savesResult } from "../src/runtime/files.js";
 
 test("a listing keeps less than a read once settled, and a tool without a size keeps the default", () => {
-  for (const listing of ["list_agents", "list_browsers", "list_terminals", "find_files"]) {
+  for (const listing of ["list_agents", "list_terminals", "find_files"]) {
     assert.ok(settledResultChars(listing) < settledResultChars("read_file"), listing);
     assert.equal(savesResult(listing), false, `${listing} is rerun, not read back from a file`);
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listBrowsers, listTerminals, parseTaskAddress, steerBrowser, steerTerminal } from "../src/tools/helper/tasks.js";
+import { listTerminals, parseTaskAddress, steerBrowser, steerTerminal, stopTask } from "../src/tools/helper/tasks.js";
 import type { ToolContext } from "../src/tools/shared.js";
 import { mockNas } from "./helpers.js";
 
@@ -12,38 +12,37 @@ function ctxFor(nas: ReturnType<typeof mockNas>, callerId: string | null = "netw
   return { ctx, emitted, noted };
 }
 
-test("steer_browser with no id starts a task and returns its address at once", async () => {
+test("steer_browser without a tab opens one and returns its handle at once", async () => {
   const nas = mockNas();
   const { ctx, emitted, noted } = ctxFor(nas);
   const result = await steerBrowser.handler(ctx, { message: "sign in to LinkedIn and read my inbox" });
-  assert.deepEqual(noted, [{ task: "task/browser/1", agentId: "networking-specialist", message: "sign in to LinkedIn and read my inbox" }], "the steer is remembered, so a stop of the agent halts it");
+  assert.deepEqual(noted, [{ task: "task/browser/1", agentId: "networking-specialist", message: "sign in to LinkedIn and read my inbox" }], "the steer is remembered, so the agent's pending items include the run");
   assert.equal(result.isError, false);
-  assert.deepEqual(JSON.parse(result.content), { id: "task/browser/1" });
-  assert.deepEqual(nas.startTaskCalls, [
-    { kind: "browser", body: { agent_id: "networking-specialist", message: "sign in to LinkedIn and read my inbox" } },
-  ]);
+  assert.deepEqual(JSON.parse(result.content), { tab: "tab-1" });
+  assert.deepEqual(nas.steerBrowserCalls, [{ agent_id: "networking-specialist", message: "sign in to LinkedIn and read my inbox" }]);
   assert.equal(emitted.length, 1, "the UI is told the sessions changed");
 });
 
-test("steer_browser with an id, short or whole, steers that task and nothing else", async () => {
+test("steer_browser with a tab continues on that tab, and a gone tab is an ordinary tool error", async () => {
   const nas = mockNas();
   const { ctx } = ctxFor(nas);
   await steerBrowser.handler(ctx, { message: "start" });
-  for (const id of ["1", "task/browser/1"]) {
-    const result = await steerBrowser.handler(ctx, { id, message: "the code is 123456" });
-    assert.deepEqual(JSON.parse(result.content), { id: "task/browser/1" });
-  }
-  assert.equal(nas.startTaskCalls.length, 1);
-  assert.deepEqual(nas.steerTaskCalls.map((call) => [call.kind, call.id]), [["browser", "1"], ["browser", "1"]]);
+  const again = await steerBrowser.handler(ctx, { tab: "tab-1", message: "the code is 123456" });
+  assert.deepEqual(JSON.parse(again.content), { tab: "tab-1" });
+  assert.equal(nas.steerBrowserCalls[1]?.tab, "tab-1");
+  await assert.rejects(steerBrowser.handler(ctx, { tab: "tab-99", message: "x" }), /tab tab-99 is gone; steer again without tab/);
+  assert.equal(nas.startTaskCalls.length, 0, "browser steers never use the terminal task routes");
 });
 
-test("steer_browser refuses a terminal task's id, and an unknown task is a tool error from Nas", async () => {
+test("steer_browser with no message lists the agent's open tabs, and a tab without a message is refused", async () => {
   const nas = mockNas();
-  const { ctx } = ctxFor(nas);
-  const wrong = await steerBrowser.handler(ctx, { id: "task/terminal/4", message: "x" });
-  assert.equal(wrong.isError, true);
-  assert.equal(nas.steerTaskCalls.length, 0);
-  await assert.rejects(steerBrowser.handler(ctx, { id: "99", message: "x" }), /no task browser\/99/);
+  const { ctx } = ctxFor(nas, "a1");
+  nas.browserTabs.set("a1", [{ tab: "tab-7", domain: "d2l.msu.edu", title: "Home", url: "https://d2l.msu.edu/home", minutes_since_use: 12, working: false }]);
+  nas.browserTabs.set("a2", [{ tab: "tab-8", domain: "other.example", title: "Other", url: "https://other.example/", minutes_since_use: 1, working: true }]);
+  const listed = await steerBrowser.handler(ctx, {});
+  assert.deepEqual(JSON.parse(listed.content), { tabs: [{ tab: "tab-7", domain: "d2l.msu.edu", title: "Home", minutes_since_use: 12, working: false }] });
+  assert.equal(nas.steerBrowserCalls.length, 0, "listing starts no run");
+  assert.equal((await steerBrowser.handler(ctx, { tab: "tab-7" })).isError, true);
 });
 
 test("steer_terminal passes its workdir to Nas as the starting directory", async () => {
@@ -63,32 +62,27 @@ test("the steer tools need an agent identity", async () => {
   assert.equal((await steerTerminal.handler(ctx, { message: "x" })).isError, true);
 });
 
-test("list_browsers and list_terminals list the caller's own tasks, and everyone's with all", async () => {
+test("list_terminals lists the caller's own tasks, and everyone's with all", async () => {
   const nas = mockNas();
   const { ctx } = ctxFor(nas, "a1");
-  await nas.startTask("browser", { agent_id: "a1", message: "portal" });
-  await nas.startTask("browser", { agent_id: "a2", message: "inbox" });
+  await nas.startTask("terminal", { agent_id: "a1", message: "portal" });
   await nas.startTask("terminal", { agent_id: "a2", message: "tests" });
-  const task = nas.tasks.get("task/browser/1")!;
-  nas.tasks.set(task.task, { ...task, state: "https://portal.example/", last_activity: new Date(Date.now() - 12 * 60_000).toISOString(), status: "idle" });
+  await nas.steerBrowser({ agent_id: "a1", message: "inbox" });
+  const task = nas.tasks.get("task/terminal/1")!;
+  nas.tasks.set(task.task, { ...task, state: "/var/home/dadi/repo", last_activity: new Date(Date.now() - 12 * 60_000).toISOString(), status: "idle" });
 
-  const own = JSON.parse((await listBrowsers.handler(ctx, {})).content).browsers;
-  assert.deepEqual(own, [{ id: "task/browser/1", status: "idle", purpose: "portal", current: "https://portal.example/", idle_minutes: 12 }]);
-  const everyone = JSON.parse((await listBrowsers.handler(ctx, { all: true })).content).browsers as Array<{ id: string; owner: string }>;
-  assert.deepEqual(everyone.map((task) => [task.id, task.owner]), [["task/browser/1", "a1"], ["task/browser/2", "a2"]]);
-  assert.deepEqual(JSON.parse((await listTerminals.handler(ctx, {})).content).terminals, []);
-  assert.equal(JSON.parse((await listTerminals.handler(ctx, { all: true })).content).terminals[0].owner, "a2");
+  const own = JSON.parse((await listTerminals.handler(ctx, {})).content).terminals;
+  assert.deepEqual(own, [{ id: "task/terminal/1", status: "idle", purpose: "portal", current: "/var/home/dadi/repo", idle_minutes: 12 }]);
+  const everyone = JSON.parse((await listTerminals.handler(ctx, { all: true })).content).terminals as Array<{ id: string; owner: string }>;
+  assert.deepEqual(everyone.map((entry) => [entry.id, entry.owner]), [["task/terminal/1", "a1"], ["task/terminal/2", "a2"]], "browser runs are not terminals");
 });
 
-test("list_browsers shows a stopped task too, since a steer revives it", async () => {
+test("stop_task refuses a browser run, which has no stop", async () => {
   const nas = mockNas();
-  await nas.startTask("browser", { agent_id: "a1", message: "portal" });
-  await nas.startTask("browser", { agent_id: "a1", message: "inbox" });
-  const stopped = nas.tasks.get("task/browser/2")!;
-  nas.tasks.set(stopped.task, { ...stopped, status: "stopped" });
-
-  const listed = JSON.parse((await listBrowsers.handler(ctxFor(nas, "a1").ctx, {})).content).browsers as Array<{ id: string; status: string }>;
-  assert.deepEqual(listed.map((task) => [task.id, task.status]), [["task/browser/1", "working"], ["task/browser/2", "stopped"]]);
+  const { ctx } = ctxFor(nas);
+  const stopped = await stopTask.handler(ctx, { id: "task/browser/1" });
+  assert.equal(stopped.isError, true);
+  assert.equal(nas.haltTaskCalls.length, 0);
 });
 
 test("task addresses parse to a kind and an id, and nothing else does", () => {

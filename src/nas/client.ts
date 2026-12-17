@@ -14,7 +14,8 @@ const reportSchema = z
     kind: z.enum(["browser", "terminal"]),
     id: z.string().min(1),
     agent_id: z.string().min(1),
-    state: z.enum(["done", "needs_input", "failed", "stopped"]),
+    /** A terminal task reports done, needs_input, failed or stopped; a browser run done, needs, failed, did_not_finish or interrupted. */
+    state: z.enum(["done", "needs_input", "failed", "stopped", "needs", "did_not_finish", "interrupted"]),
     /** The answer, then one `Not read: <source>: <symptom>` line per source the helper could not read; any length. */
     text: z.string(),
     /** Absolute path of the file holding the helper's detail, or "" when it gave none. It is not also in `files`. */
@@ -22,6 +23,8 @@ const reportSchema = z
     files: z.array(z.string()),
     /** The hosts the helper navigated to for this report, each once; empty for a terminal task or a browser that loaded no page. */
     hosts: z.array(z.string()),
+    /** The agent tab a browser run worked on: the handle to steer it again; absent for a terminal task. */
+    tab: z.string().min(1).optional(),
     at: z.string().min(1),
     /** Who stopped the task, on a `stopped` report: "ankur" from the takeover UI, else an agent id or "hath". */
     stopped_by: z.string().min(1).optional(),
@@ -36,17 +39,35 @@ const taskSchema = z
     owner: z.string(),
     steered_by: z.string(),
     purpose: z.string(),
-    status: z.enum(["working", "paused", "idle", "asking", "asleep", "stopped"]),
+    /** A terminal task is working, paused, idle, asking, asleep or stopped; a browser run is working or finished. */
+    status: z.enum(["working", "paused", "idle", "asking", "asleep", "stopped", "finished"]),
     /** What the task holds open (a shell, a browser); absent when it holds none. */
     resource: z.string().optional(),
     state: z.string(),
-    /** The address of the page in front of a browser task; absent for terminals and while no page is in front. */
+    /** The agent tab a browser run works on; absent for a terminal task. */
+    tab: z.string().optional(),
+    /** The address of the page in the tab of a working browser run; absent otherwise. */
     active_url: z.string().optional(),
     created_at: z.string(),
     last_activity: z.string(),
     last_report: reportSchema.nullish(),
   })
   .passthrough();
+
+const browserSteerSchema = z.object({ tab: z.string().min(1), task: z.string().min(1) }).passthrough();
+
+const browserTabSchema = z
+  .object({
+    tab: z.string().min(1),
+    domain: z.string(),
+    title: z.string(),
+    url: z.string(),
+    minutes_since_use: z.number().int(),
+    working: z.boolean(),
+  })
+  .passthrough();
+
+const browserTabsSchema = z.object({ tabs: z.array(browserTabSchema) }).passthrough();
 
 const logUsageSchema = z.object({
   input_tokens: z.number(),
@@ -173,6 +194,10 @@ export type AgentWorkspace = z.infer<typeof agentWorkspacesSchema>["agent_worksp
 export type AgentWorkspaceRemoval = z.infer<typeof agentWorkspaceRemovalSchema>;
 /** A helper task as Nas lists it. */
 export type HelperTask = z.infer<typeof taskSchema>;
+/** What a browser steer answers: the tab to steer again and the run that started on it. */
+export type BrowserSteer = { tab: string; task: string };
+/** One of an agent's open browser tabs. */
+export type BrowserTab = z.infer<typeof browserTabSchema>;
 /** What starts a helper task, or steers a running one. */
 export type TaskRequest = { agent_id: string; message: string; cwd?: string };
 export type ExecRequest = {
@@ -206,11 +231,21 @@ export type GrepRequest = {
 export type NasClient = {
   startTask: (kind: TaskKind, body: TaskRequest) => Promise<HelperTask>;
   steerTask: (kind: TaskKind, id: string, body: TaskRequest) => Promise<HelperTask>;
+  /**
+   * Steer an agent's browser helper: on `tab` (the id of one of its open tabs) or, without one, on a new tab in its workspace.
+   * Returns at once; the result arrives as a report. Throws `tab_gone` (404) for a tab that is gone, `tab_working` (409)
+   * and `busy` (409, `browser is full`).
+   */
+  steerBrowser: (body: { agent_id: string; message: string; tab?: string }) => Promise<BrowserSteer>;
+  /** The agent's open browser tabs. */
+  listBrowserTabs: (agentId: string) => Promise<BrowserTab[]>;
+  /** End a working browser run after its current action: it reports `interrupted`. */
+  interruptBrowserRun: (id: string) => Promise<HelperTask>;
   listTasks: () => Promise<HelperTask[]>;
   getTask: (kind: TaskKind, id: string) => Promise<HelperTask>;
   /**
-   * Halt a task: it ends `stopped` and its resource is closed (a browser's tabs, a terminal's shell); a later steer revives it with its
-   * history. Halting a stopped task changes nothing. Throws `not_found` for an unknown task.
+   * Halt a terminal task: it ends `stopped` and its shell is closed; a later steer revives it with its history. Halting a stopped
+   * task changes nothing. Throws `not_found` for an unknown task.
    */
   haltTask: (kind: TaskKind, id: string) => Promise<HelperTask>;
   /**
@@ -221,7 +256,7 @@ export type NasClient = {
   /** Every browser workspace Nas keeps for an agent, live or not. */
   listAgentWorkspaces: () => Promise<AgentWorkspace[]>;
   /**
-   * Remove an agent's browser workspace with its tabs, sign-ins and profile folder, after halting the agent's browser tasks.
+   * Remove an agent's browser workspace with its tabs, sign-ins and profile folder, after interrupting the agent's browser runs.
    * Idempotent: an agent without one answers `removed: false`.
    */
   removeAgentWorkspace: (agentId: string) => Promise<AgentWorkspaceRemoval>;
@@ -297,6 +332,10 @@ export function createNasClient(config: Config): NasClient {
       post(`/tasks/${kind}`, omitUndefined(body), taskSchema, { timeout: TASK_TIMEOUT_MS }),
     steerTask: (kind, id, body) =>
       post(`/tasks/${kind}/${encodeURIComponent(id)}/steer`, body, taskSchema, { timeout: TASK_TIMEOUT_MS }),
+    steerBrowser: (body) => post("/tasks/browser", omitUndefined(body), browserSteerSchema, { timeout: TASK_TIMEOUT_MS }),
+    listBrowserTabs: async (agentId) =>
+      (await get("/tasks/browser/tabs", browserTabsSchema, { params: { agent_id: agentId } })).tabs,
+    interruptBrowserRun: (id) => post(`/tasks/browser/${encodeURIComponent(id)}/interrupt`, {}, taskSchema),
     listTasks: () => get("/tasks", z.array(taskSchema)),
     getTask: (kind, id) => get(`/tasks/${kind}/${encodeURIComponent(id)}`, taskSchema),
     haltTask: (kind, id) => post(`/tasks/${kind}/${encodeURIComponent(id)}/halt`, {}, taskSchema),

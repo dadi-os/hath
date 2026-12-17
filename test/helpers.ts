@@ -23,6 +23,7 @@ import type {
   ExecResponse,
   GlobRequest,
   GrepRequest,
+  BrowserTab,
   HelperTask,
   NasClient,
   NasEvent,
@@ -254,6 +255,11 @@ export function mockNas(opts: {
   startTaskCalls: Array<{ kind: TaskKind; body: TaskRequest }>;
   steerTaskCalls: Array<{ kind: TaskKind; id: string; body: TaskRequest }>;
   haltTaskCalls: Array<{ kind: TaskKind; id: string }>;
+  /** Every `steerBrowser` call. */
+  steerBrowserCalls: Array<{ agent_id: string; message: string; tab?: string }>;
+  /** The open browser tabs `listBrowserTabs` answers, by agent id; a steer to a tab not listed fails `tab_gone`. */
+  browserTabs: Map<string, BrowserTab[]>;
+  interruptCalls: string[];
   /** Logs `getTaskLog` serves, by task address; a task without one answers 404. */
   taskLogs: Map<string, HelperLogEntry[]>;
   getTaskLogCalls: Array<{ kind: TaskKind; id: string; afterSeq: number; limit: number }>;
@@ -283,6 +289,9 @@ export function mockNas(opts: {
   const startTaskCalls: Array<{ kind: TaskKind; body: TaskRequest }> = [];
   const steerTaskCalls: Array<{ kind: TaskKind; id: string; body: TaskRequest }> = [];
   const haltTaskCalls: Array<{ kind: TaskKind; id: string }> = [];
+  const steerBrowserCalls: Array<{ agent_id: string; message: string; tab?: string }> = [];
+  const browserTabs = new Map<string, BrowserTab[]>();
+  const interruptCalls: string[] = [];
   const taskLogs = new Map<string, HelperLogEntry[]>();
   const getTaskLogCalls: Array<{ kind: TaskKind; id: string; afterSeq: number; limit: number }> = [];
   const execCalls: Array<{ id: string; body: ExecRequest }> = [];
@@ -324,6 +333,9 @@ export function mockNas(opts: {
     startTaskCalls,
     steerTaskCalls,
     haltTaskCalls,
+    steerBrowserCalls,
+    browserTabs,
+    interruptCalls,
     taskLogs,
     getTaskLogCalls,
     execCalls,
@@ -355,6 +367,34 @@ export function mockNas(opts: {
         throw new HathError(404, "not_found", `no task ${kind}/${id}`);
       }
       const task: HelperTask = { ...existing, steered_by: body.agent_id, status: "working" };
+      tasks.set(task.task, task);
+      return task;
+    },
+    async steerBrowser(body) {
+      steerBrowserCalls.push(body);
+      const open = browserTabs.get(body.agent_id) ?? [];
+      if (body.tab !== undefined && !open.some((tab) => tab.tab === body.tab)) {
+        throw new HathError(404, "tab_gone", `tab ${body.tab} is gone; steer again without tab`);
+      }
+      counter += 1;
+      const task = view("browser", String(counter), body);
+      tasks.set(task.task, task);
+      const tab = body.tab ?? `tab-${counter}`;
+      if (body.tab === undefined) {
+        browserTabs.set(body.agent_id, [...open, { tab, domain: "example.com", title: "Example", url: "https://example.com/", minutes_since_use: 0, working: true }]);
+      }
+      return { tab, task: task.task };
+    },
+    async listBrowserTabs(agentId) {
+      return browserTabs.get(agentId) ?? [];
+    },
+    async interruptBrowserRun(id) {
+      interruptCalls.push(id);
+      const existing = tasks.get(`task/browser/${id}`);
+      if (!existing) {
+        throw new HathError(404, "not_found", `no task browser/${id}`);
+      }
+      const task: HelperTask = { ...existing, status: "finished" };
       tasks.set(task.task, task);
       return task;
     },

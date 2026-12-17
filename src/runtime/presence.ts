@@ -77,10 +77,9 @@ export const TOOL_ACTIVITY: Record<string, (input: Input) => string> = {
     }
     return urls.length > 1 ? `Reading ${host} and ${urls.length - 1} more` : `Reading ${host}`;
   },
-  steer_browser: (input) => (input.id === undefined ? "Starting a browser helper" : "Steering a browser helper"),
+  steer_browser: (input) => (input.message === undefined ? "Checking open browser tabs" : input.tab === undefined ? "Starting a browser helper" : "Steering a browser helper"),
   steer_terminal: (input) => (input.id === undefined ? "Starting a terminal helper" : "Steering a terminal helper"),
   stop_task: () => "Stopping a helper",
-  list_browsers: () => "Checking browser helpers",
   list_terminals: () => "Checking terminal helpers",
   recall_memory: () => "Searching memory",
   ingest_memory: () => "Saving to memory",

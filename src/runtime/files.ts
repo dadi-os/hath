@@ -29,7 +29,7 @@ export function resultPath(dir: string, toolUseId: string): string {
 }
 
 /** The tools whose results are not saved to a file when they are large: they are cheap to run again, or end the turn. A listing is stale once saved. */
-const UNSAVED_TOOLS = new Set<string>([READ_FILE, FIND_FILES, YIELD, LIST_AGENTS, "list_browsers", "list_terminals"]);
+const UNSAVED_TOOLS = new Set<string>([READ_FILE, FIND_FILES, YIELD, LIST_AGENTS, "list_terminals"]);
 
 /** savesResult is true when a large result of tool `name` is kept in a file, for read_file to reopen. */
 export function savesResult(name: string): boolean {
