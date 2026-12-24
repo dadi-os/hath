@@ -392,13 +392,13 @@ export function mockNas(opts: {
     async listBrowserTabs(agentId) {
       return browserTabs.get(agentId) ?? [];
     },
-    async interruptBrowserRun(id) {
-      interruptCalls.push(id);
-      const existing = tasks.get(`task/browser/${id}`);
+    async interruptTask(address) {
+      interruptCalls.push(address);
+      const existing = tasks.get(address);
       if (!existing) {
-        throw new HathError(404, "not_found", `no task browser/${id}`);
+        throw new HathError(404, "not_found", `no ${address}`);
       }
-      const task: HelperTask = { ...existing, status: "finished" };
+      const task: HelperTask = { ...existing, status: existing.kind === "browser" ? "finished" : "idle" };
       tasks.set(task.task, task);
       return task;
     },

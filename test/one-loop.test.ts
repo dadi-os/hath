@@ -63,9 +63,9 @@ test("stopping an agent halts every working helper it steered, drops its watch, 
   } finally {
     await app.close();
   }
-  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }], "only the working terminal task is halted");
-  assert.deepEqual(nas.interruptCalls, ["2"], "the working browser run is interrupted, not halted");
-  assert.equal((await handle.db.select().from(helperSteers).where(eq(helperSteers.task, "task/browser/2"))).length, 0, "its steer is forgotten, so its interrupted report does not wake the stopped agent");
+  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }], "the terminal task is halted after its interrupt");
+  assert.deepEqual(nas.interruptCalls.sort(), ["task/browser/2", "task/terminal/1"], "every working helper is interrupted, whatever its kind; the terminal task is then halted");
+  assert.equal((await handle.db.select().from(helperSteers).where(eq(helperSteers.agentId, agentId))).length, 0, "its steers are forgotten, so the late reports do not wake the stopped agent");
   assert.equal((await handle.db.select().from(reminders).where(eq(reminders.agentId, agentId))).length, 1, "reminders are untouched");
   const [row] = await handle.db.select().from(agentActivity).where(and(eq(agentActivity.agentId, agentId), eq(agentActivity.kind, "stop")));
   assert.deepEqual([row?.subject, row?.digest], [agentId, "stopped by ankur"]);

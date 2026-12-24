@@ -180,7 +180,7 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
     if (!owned) {
       throw new HathError(404, "task_not_found", `agent ${id} has no task ${task_id}`);
     }
-    const ended = kind === "browser" ? app.nas.interruptBrowserRun(taskId) : app.nas.haltTask(kind, taskId);
+    const ended = kind === "browser" ? app.nas.interruptTask(task_id) : app.nas.haltTask(kind, taskId);
     const halted = await ended.catch((err: unknown) => {
       if (err instanceof HathError && err.statusCode === 404) {
         throw new HathError(404, "task_not_found", err.message);

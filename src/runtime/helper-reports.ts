@@ -124,8 +124,8 @@ export class HelperReports {
         { code: "helper_report_orphaned", task: report.task, agent_id: report.agent_id },
         "helper report for an agent that does not exist; dropped",
       );
-    } else if (report.task.startsWith("task/browser/") && report.state === "interrupted" && !(await this.steered(db, report))) {
-      this.deps.log.info({ task: report.task, agent_id: report.agent_id }, "interrupted browser run of a stopped agent; not delivered");
+    } else if ((report.state === "interrupted" || report.state === "stopped") && !(await this.steered(db, report))) {
+      this.deps.log.info({ task: report.task, agent_id: report.agent_id, state: report.state }, "ended helper of a stopped agent; not delivered");
     } else {
       await this.deliver(db, report);
     }
@@ -161,9 +161,9 @@ const HEADLINES: Record<HelperReport["state"], string> = {
   needs_input: "Helper needs something from you",
   failed: "Helper failed",
   stopped: "Helper stopped",
-  needs: "Browser helper needs something from you",
-  did_not_finish: "Browser helper did not finish",
-  interrupted: "Browser helper was interrupted",
+  needs: "Helper needs something from you",
+  did_not_finish: "Helper did not finish",
+  interrupted: "Helper was interrupted",
 };
 
 /** A report's tab, as ", tab T": a browser's handle to steer the same tab again, a terminal task's open shell; nothing without one. */

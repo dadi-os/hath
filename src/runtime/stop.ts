@@ -1,4 +1,4 @@
-/** Stopping an agent: end its work, hold what is queued for it, halt its helper tasks. */
+/** Stopping an agent: end its work, hold what is queued for it, end its helper tasks. */
 
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
@@ -21,8 +21,9 @@ export type StopResult = {
 
 /**
  * stopAgent ends `agentId`'s running loop at once (the model call in flight is cancelled and no
- * further tool call runs), drops every pass already queued for it, halts every terminal task it
- * steered that Nas reports working (a browser run is interrupted through its interrupt route, and its report is dropped when it arrives: a stopped agent is not woken by it), and drops its watch, so nothing already addressed to it
+ * further tool call runs), drops every pass already queued for it, ends every helper task it
+ * steered that Nas reports working (interrupted, and a terminal task's shell then halted), forgets its steers so the
+ * `interrupted` and `stopped` reports that arrive afterwards are dropped, and drops its watch, so nothing already addressed to it
  * restarts it: only something new does. Its reminders stay as they are.
  */
 export async function stopAgent(deps: StopDeps, agentId: string, by: string): Promise<StopResult> {
@@ -32,18 +33,15 @@ export async function stopAgent(deps: StopDeps, agentId: string, by: string): Pr
   const steered = await deps.db.select({ task: helperSteers.task }).from(helperSteers).where(eq(helperSteers.agentId, agentId));
   const working = steered.length === 0 ? new Set<string>() : new Set((await deps.nas.listTasks()).filter((task) => task.status === "working").map((task) => task.task));
   const live = steered.map((row) => row.task).filter((task) => working.has(task));
+  await deps.db.delete(helperSteers).where(eq(helperSteers.agentId, agentId));
   const results = await Promise.allSettled(
     live.map(async (task) => {
       const address = parseTaskAddress(task);
       if (address === null) {
         throw new Error(`${task} is not a task address`);
       }
-      if (address.kind === "browser") {
-        const interrupted = await deps.nas.interruptBrowserRun(address.id);
-        await deps.db.delete(helperSteers).where(eq(helperSteers.task, task));
-        return interrupted;
-      }
-      return deps.nas.haltTask(address.kind, address.id);
+      const interrupted = await deps.nas.interruptTask(task);
+      return address.kind === "terminal" ? deps.nas.haltTask(address.kind, address.id) : interrupted;
     }),
   );
   const stopped: string[] = [];

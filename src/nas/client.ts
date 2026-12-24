@@ -14,7 +14,7 @@ const reportSchema = z
     kind: z.enum(["browser", "terminal"]),
     id: z.string().min(1),
     agent_id: z.string().min(1),
-    /** A terminal task reports done, needs_input, failed or stopped; a browser run done, needs, failed, did_not_finish or interrupted. */
+    /** A terminal task reports done, needs_input, failed, interrupted or stopped; a browser run done, needs, failed, did_not_finish or interrupted. */
     state: z.enum(["done", "needs_input", "failed", "stopped", "needs", "did_not_finish", "interrupted"]),
     /** The answer, then one `Not read: <source>: <symptom>` line per source the helper could not read; any length. */
     text: z.string(),
@@ -26,7 +26,7 @@ const reportSchema = z
     /** The agent tab the task worked on: a browser run's handle to steer it again, or a terminal task's open shell; absent for a terminal task asleep or stopped. */
     tab: z.string().min(1).optional(),
     at: z.string().min(1),
-    /** Who stopped the task, on a `stopped` report: "ankur" from the takeover UI, else an agent id or "hath". */
+    /** Who stopped the task, on a `stopped` report: "ankur", else an agent id or "hath". */
     stopped_by: z.string().min(1).optional(),
   })
   .passthrough();
@@ -39,8 +39,8 @@ const taskSchema = z
     owner: z.string(),
     steered_by: z.string(),
     purpose: z.string(),
-    /** A terminal task is working, paused, idle, asking, asleep or stopped; a browser run is working or finished. */
-    status: z.enum(["working", "paused", "idle", "asking", "asleep", "stopped", "finished"]),
+    /** A terminal task is working, idle, asking, asleep or stopped; a browser run is working or finished. */
+    status: z.enum(["working", "idle", "asking", "asleep", "stopped", "finished"]),
     /** What the task holds open (a shell, a browser); absent when it holds none. */
     resource: z.string().optional(),
     state: z.string(),
@@ -239,8 +239,12 @@ export type NasClient = {
   steerBrowser: (body: { agent_id: string; message: string; tab?: string }) => Promise<BrowserSteer>;
   /** The agent's open browser tabs. */
   listBrowserTabs: (agentId: string) => Promise<BrowserTab[]>;
-  /** End a working browser run after its current action: it reports `interrupted`. */
-  interruptBrowserRun: (id: string) => Promise<HelperTask>;
+  /**
+   * Interrupt a working helper task of any kind through its address (`task/<kind>/<id>`): a browser run ends after its current
+   * action, a terminal task's running command is cancelled and its loop ends with its shell open; either reports `interrupted`.
+   * Throws `conflict` (409) for a task that is not working and `not_found` for an unknown one.
+   */
+  interruptTask: (task: string) => Promise<HelperTask>;
   listTasks: () => Promise<HelperTask[]>;
   getTask: (kind: TaskKind, id: string) => Promise<HelperTask>;
   /**
@@ -335,7 +339,7 @@ export function createNasClient(config: Config): NasClient {
     steerBrowser: (body) => post("/tasks/browser", omitUndefined(body), browserSteerSchema, { timeout: TASK_TIMEOUT_MS }),
     listBrowserTabs: async (agentId) =>
       (await get("/tasks/browser/tabs", browserTabsSchema, { params: { agent_id: agentId } })).tabs,
-    interruptBrowserRun: (id) => post(`/tasks/browser/${encodeURIComponent(id)}/interrupt`, {}, taskSchema),
+    interruptTask: (task) => post(`/tasks/${task.replace(/^task\//, "")}/interrupt`, {}, taskSchema),
     listTasks: () => get("/tasks", z.array(taskSchema)),
     getTask: (kind, id) => get(`/tasks/${kind}/${encodeURIComponent(id)}`, taskSchema),
     haltTask: (kind, id) => post(`/tasks/${kind}/${encodeURIComponent(id)}/halt`, {}, taskSchema),

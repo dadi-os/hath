@@ -201,6 +201,7 @@ test("a stopped report names who stopped the helper only when Nas says, and neve
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
   const { runtime } = harness();
+  await handle.db.insert(helperSteers).values({ task: "task/browser/1", agentId: "reporter", message: "go" });
 
   await runtime.helperReports.handle(report({ state: "stopped", text: "Stopped.", at: "2026-10-29T14:01:00.000000000Z" }));
   await runtime.helperReports.handle(report({ state: "stopped", stopped_by: "ankur", text: "Stopped.", at: "2026-10-29T14:02:00.000000000Z" }));
@@ -271,9 +272,9 @@ test("a browser report names the tab to steer again and the new results read as 
   assert.deepEqual(
     reports(runtime).map((row) => row.content),
     [
-      "Browser helper needs something from you (task/browser/1, tab t-0001):\n2FA code texted to ***3805\nIf the step is Ankur's, link him the tab: [jobs.lever.co](tab://t-0001)",
-      "Browser helper did not finish (task/browser/2, tab t-0001):\ndid not finish: act: ok",
-      "Browser helper was interrupted (task/browser/3, tab t-0001):\ninterrupted by Ankur",
+      "Helper needs something from you (task/browser/1, tab t-0001):\n2FA code texted to ***3805\nIf the step is Ankur's, link him the tab: [jobs.lever.co](tab://t-0001)",
+      "Helper did not finish (task/browser/2, tab t-0001):\ndid not finish: act: ok",
+      "Helper was interrupted (task/browser/3, tab t-0001):\ninterrupted by Ankur",
     ],
   );
 });
@@ -296,7 +297,7 @@ test("a terminal report names its open shell and links it to Ankur when the step
   );
 });
 
-test("an interrupted browser run of an agent whose steer was forgotten by a stop is not delivered, but Ankur's interrupt is", async () => {
+test("an interrupted or stopped helper of either kind whose steer was forgotten by a stop is not delivered, but Ankur's interrupt is", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
   const { runtime } = harness();
@@ -306,7 +307,11 @@ test("an interrupted browser run of an agent whose steer was forgotten by a stop
   await runtime.helperReports.handle(report({ task: "task/browser/2", id: "2", state: "interrupted", tab: "t-2", text: "interrupted by Ankur", at: "2026-10-29T14:02:00.000000000Z" }));
   await runtime.waitUntilIdle();
 
-  assert.deepEqual(reports(runtime).map((row) => row.content), ["Browser helper was interrupted (task/browser/2, tab t-2):\ninterrupted by Ankur"]);
+  await runtime.helperReports.handle(report({ task: "task/terminal/5", kind: "terminal", id: "5", state: "interrupted", tab: "t-5", text: "interrupted by Ankur: its running command was cancelled", at: "2026-10-29T14:03:00.000000000Z" }));
+  await runtime.helperReports.handle(report({ task: "task/terminal/6", kind: "terminal", id: "6", state: "stopped", text: "Stopped.", at: "2026-10-29T14:04:00.000000000Z" }));
+  await runtime.waitUntilIdle();
+
+  assert.deepEqual(reports(runtime).map((row) => row.content), ["Helper was interrupted (task/browser/2, tab t-2):\ninterrupted by Ankur"]);
   const marked = await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/1"));
   assert.equal(marked.length, 1, "the dropped report is still marked delivered");
 });

@@ -72,7 +72,7 @@ test("POST /agents/:id/sessions/:task_id/halt halts an owned task and refuses an
     const run = await app.inject({ method: "POST", url: `/agents/${agentId}/sessions/${encodeURIComponent(browserRun.task)}/halt` });
     assert.equal(run.statusCode, 200, run.body);
     assert.equal((run.json() as { task: { status: string } }).task.status, "finished");
-    assert.deepEqual(nas.interruptCalls, ["2"], "a browser run is interrupted, never halted");
+    assert.deepEqual(nas.interruptCalls, ["task/browser/2"], "a browser run is interrupted, never halted");
     assert.equal(nas.haltTaskCalls.length, 1);
 
     const foreign = await app.inject({ method: "POST", url: `/agents/${agentId}/sessions/${encodeURIComponent(theirs.task)}/halt` });
@@ -93,7 +93,7 @@ test("a halt Nas refuses maps to stable codes: 404 task_not_found, 409 task_conf
   const base = mockNas();
   const started = await base.startTask("terminal", { agent_id: agentId, message: "work" });
   const run = await base.steerBrowser({ agent_id: agentId, message: "work" });
-  const refusing = (error: HathError): NasClient => ({ ...base, haltTask: async () => { throw error; }, interruptBrowserRun: async () => { throw error; } });
+  const refusing = (error: HathError): NasClient => ({ ...base, haltTask: async () => { throw error; }, interruptTask: async () => { throw error; } });
   const cases: Array<[HathError, number, string]> = [
     [new HathError(404, "not_found", "gone"), 404, "task_not_found"],
     [new HathError(409, "conflict", "busy"), 409, "task_conflict"],
