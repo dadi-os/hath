@@ -33,7 +33,7 @@ async function migrate(text: string): Promise<{ first: Record<string, string>; s
       await tx`INSERT INTO agents VALUES ('a', ${text}, ${text})`;
       await tx`INSERT INTO helper_steers VALUES ('t', ${text})`;
       await tx`INSERT INTO agent_activity VALUES ('x', ${text}, ${text})`;
-      await tx`INSERT INTO agent_logs VALUES ('l', ${tx.json({ content: [{ type: "text", text }] })})`;
+      await tx`INSERT INTO agent_logs VALUES ('l', ${JSON.stringify({ content: [{ type: "text", text }] })}::text::jsonb)`;
       const read = async (): Promise<Record<string, string>> => {
         const rows = await tx<{ k: string; v: string }[]>`
           SELECT 'messages.content' AS k, content AS v FROM messages
