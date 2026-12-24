@@ -41,16 +41,6 @@ export function tabLink(tab: string, title: string): string {
   return `[${linkText(title)}](${linkTarget("tab", tab)})`;
 }
 
-/** folderLink is the Markdown link to the workspace folder `folder` (its id), as the clients parse `folder://`. */
-export function folderLink(folder: string, title: string): string {
-  return `[${linkText(title)}](${linkTarget("folder", folder)})`;
-}
-
-/** workspaceLink is the Markdown link to the workspace `workspace` (its id), as the clients parse `workspace://`. */
-export function workspaceLink(workspace: string, title: string): string {
-  return `[${linkText(title)}](${linkTarget("workspace", workspace)})`;
-}
-
 /** agentLink is the Markdown link to the agent `agent` (its id, which is what list_agents returns), as the clients parse `agent://`. */
 export function agentLink(agent: string, title: string): string {
   return `[${linkText(title)}](${linkTarget("agent", agent)})`;
