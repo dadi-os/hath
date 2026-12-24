@@ -78,7 +78,7 @@ test("the provider token is an ES256 JWT with the key id and team, reused within
 test("send posts the payload with APNs' headers and reports success", async () => {
   seen.length = 0;
   const c = client();
-  const outcome = await c.send(TOKEN_A, "sandbox", alertPush({ type: "notification", id: "x:1", agent_id: "finance-specialist", seq: 1, text: "hi", at }));
+  const outcome = await c.send(TOKEN_A, "sandbox", alertPush({ type: "notification", kind: "message", id: "x:1", agent_id: "finance-specialist", seq: 1, text: "hi", at }));
   assert.deepEqual(outcome, { ok: true });
   const [request] = seen;
   assert.equal(request?.token, TOKEN_A);
@@ -90,7 +90,7 @@ test("send posts the payload with APNs' headers and reports success", async () =
 });
 
 test("the alert carries ids and a placeholder, never the message text", () => {
-  const push = alertPush({ type: "notification", id: "x:1", agent_id: "finance-specialist", seq: 4, text: "the secret words", at });
+  const push = alertPush({ type: "notification", kind: "message", id: "x:1", agent_id: "finance-specialist", seq: 4, text: "the secret words", at });
   assert.equal(JSON.stringify(push).includes("secret"), false);
   assert.equal(push.payload.aps && (push.payload.aps as Record<string, unknown>)["thread-id"], "finance-specialist");
   assert.equal((push.payload.aps as Record<string, unknown>)["mutable-content"], 1);
@@ -169,4 +169,11 @@ test("APNS_* variables: none set is off, all set reads the key, some set is an e
   assert.equal(readApnsCredentials({}), null);
   assert.throws(() => readApnsCredentials({ APNS_KEY_ID: "k" }), /APNS_KEY_FILE, APNS_TEAM_ID|missing/);
   assert.throws(() => readApnsCredentials({ APNS_KEY_ID: "k", APNS_TEAM_ID: "t", APNS_KEY_FILE: "/nonexistent/key.p8" }), /cannot read APNS_KEY_FILE/);
+});
+
+test("a plan's alert carries its id, collapses repeats, and leaves the words on the box", () => {
+  const push = alertPush({ type: "notification", kind: "plan_soon", id: "plan:p1:1796645370", plan_id: "p1", starts_at: at, title: "Office hours", text: "Starts in 10 min", at });
+  assert.equal(push.collapseId, "plan:p1:1796645370");
+  assert.deepEqual([push.payload.notification_id, push.payload.kind], ["plan:p1:1796645370", "plan_soon"]);
+  assert.equal(JSON.stringify(push.payload).includes("Office hours"), false);
 });

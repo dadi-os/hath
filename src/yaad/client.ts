@@ -51,6 +51,24 @@ const ingestResponseSchema = z
   })
   .passthrough();
 
+/** The part of Yaad `POST /planner/plans` the plan heads-up reads. */
+const plansResponseSchema = z.object({
+  items: z.array(
+    z
+      .object({
+        id: z.string(),
+        title: z.string(),
+        start_at: z.string(),
+        end_at: z.string().nullable(),
+        all_day: z.boolean(),
+        rsvp: z.string().nullable(),
+        place: z.object({ title: z.string() }).passthrough().nullable(),
+      })
+      .passthrough(),
+  ),
+});
+
+export type PlanItem = z.infer<typeof plansResponseSchema>["items"][number];
 export type RecallResponse = z.infer<typeof recallResponseSchema>;
 export type IngestResponse = z.infer<typeof ingestResponseSchema>;
 
@@ -88,6 +106,8 @@ export type IngestRequest = {
 export type YaadClient = {
   recall: (body: RecallRequest) => Promise<RecallResponse>;
   ingest: (body: IngestRequest) => Promise<IngestResponse>;
+  /** Every plan touching `[from, to)`, earliest first. */
+  plans: (body: { from: string; to: string }) => Promise<PlanItem[]>;
 };
 
 /** Build a retrying axios client pointed at `YAAD_BASE_URL`. */
@@ -106,6 +126,7 @@ export function createYaadClient(config: Config): YaadClient {
   return {
     recall: (body) => post("/recall", body, recallResponseSchema),
     ingest: (body) => post("/ingest", body, ingestResponseSchema),
+    plans: async (body) => (await post("/planner/plans", body, plansResponseSchema)).items,
   };
 }
 

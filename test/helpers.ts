@@ -40,6 +40,7 @@ import type {
   RecallRequest,
   RecallResponse,
   YaadClient,
+  PlanItem,
 } from "../src/yaad/client.js";
 import { HathError } from "../src/errors.js";
 
@@ -131,6 +132,7 @@ export function mockDwar(opts: {
 export function mockYaad(opts: {
   recall?: (body: RecallRequest) => Promise<RecallResponse> | RecallResponse;
   ingest?: (body: IngestRequest) => Promise<IngestResponse> | IngestResponse;
+  plans?: (body: { from: string; to: string }) => Promise<PlanItem[]> | PlanItem[];
 } = {}): YaadClient & {
   recallCalls: RecallRequest[];
   ingestCalls: IngestRequest[];
@@ -140,6 +142,9 @@ export function mockYaad(opts: {
   return {
     recallCalls,
     ingestCalls,
+    async plans(body) {
+      return opts.plans ? opts.plans(body) : [];
+    },
     async recall(body) {
       recallCalls.push(body);
       if (opts.recall) {

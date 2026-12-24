@@ -7,6 +7,17 @@ import type { AgentIcon } from "../agent-icon.js";
 import type { AgentPresence, MessageKind } from "../types/domain.js";
 import type { RuntimeLog } from "./engine.js";
 
+/**
+ * A notification as clients get it. `id` is stable per thing notified about, so a repeat is shown once. `text` is plain and
+ * stays on the mesh: the push carries none of it. A `message` is titled by the client with its agent's name.
+ */
+export type NotificationEvent = { type: "notification"; id: string; text: string; at: string } & (
+  | { kind: "message"; agent_id: string; seq: number }
+  | { kind: "agent_error"; agent_id: string; title: string }
+  | { kind: "route_failed"; title: string }
+  | { kind: "plan_soon"; plan_id: string; starts_at: string; title: string }
+);
+
 export type RuntimeEvent =
   | {
       type: "message";
@@ -21,11 +32,12 @@ export type RuntimeEvent =
     }
   /** Ankur read `agent_id`'s thread through `read_seq`, on any device. */
   | { type: "thread_read"; agent_id: string; read_seq: number; unread: number; at: string }
-  /**
-   * Something Ankur should hear about while he is away (see notifications.ts): an agent's message to him. Hath decides this once,
-   * for every client; `id` is stable per message, `text` is the plain-text preview (it stays on the mesh: the push carries no text).
-   */
-  | { type: "notification"; id: string; agent_id: string; seq: number; text: string; at: string }
+  /** Something Ankur should hear about (see notifications.ts). Hath decides this once, for every client. */
+  | NotificationEvent
+  /** An agent's pass failed with an error it had not already reported. */
+  | { type: "agent_failed"; agent_id: string; at: string }
+  /** A plan Ankur has not declined starts shortly (see plan-alerts.ts). */
+  | { type: "plan_soon"; plan_id: string; title: string; place: string | null; starts_at: string; at: string }
   /** An agent's presence changed (see presence.ts); at most once a second per agent, only when it differs from the last sent. */
   | { type: "agent_presence"; agent_id: string; presence: AgentPresence; at: string }
   /**

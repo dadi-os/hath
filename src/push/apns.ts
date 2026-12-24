@@ -22,6 +22,8 @@ export type ApnsPush = {
   type: ApnsPushType;
   /** The JSON body: `aps` plus any keys the app reads. */
   payload: Record<string, unknown>;
+  /** APNs shows one notification per collapse id; 64 bytes at most. */
+  collapseId?: string;
 };
 
 /**
@@ -88,6 +90,7 @@ export class ApnsClient {
         "apns-topic": this.opts.topic,
         "apns-push-type": push.type,
         "apns-priority": push.type === "alert" ? "10" : "5",
+        ...(push.collapseId === undefined ? {} : { "apns-collapse-id": push.collapseId }),
       });
       request.setTimeout(this.opts.timeoutMs, () => {
         request.close(constants.NGHTTP2_CANCEL);

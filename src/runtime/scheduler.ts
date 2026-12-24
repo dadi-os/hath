@@ -45,6 +45,8 @@ export function createScheduler(opts: {
   tickSeconds: number;
   /** What a due wait needs (see watches.ts). */
   watches: WatchDeps;
+  /** The plan heads-up check, run each tick (see plan-alerts.ts). */
+  planAlerts: (now: Date) => Promise<void>;
   /** The cache retention sweep (see retention.ts), run on the first tick and then daily. */
   sweep: (now: Date) => Promise<void>;
 }): Scheduler {
@@ -111,6 +113,8 @@ export function createScheduler(opts: {
       return;
     }
     ticking = true;
+    // Not awaited: a slow Yaad must not hold back reminders.
+    void opts.planAlerts(now).catch((err: unknown) => opts.log.error({ code: "plan_alerts_failed", err }, "plan alerts failed"));
     try {
       await checkDueWatches(opts.watches, now);
       const fired = await advanceDue(now);

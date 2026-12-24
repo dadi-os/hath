@@ -23,7 +23,8 @@ import type { DwarChatRequest, DwarChatResponse, DwarToolUseBlock, RoutedMessage
 import { arrivalsSince, assembleContext, assembleRouterContext, loadWindow, routerUtterance } from "./context.js";
 import { deliverAgentMessage, type DeliverDeps } from "./deliver.js";
 import { EventBus } from "./events.js";
-import { startNotifications } from "./notifications.js";
+import { startNotifications, type Notifications } from "./notifications.js";
+import { createPlanAlerts } from "./plan-alerts.js";
 import { DeviceGateway } from "./devices.js";
 import { AgentLocks } from "./locks.js";
 import { runAgentLoop } from "./loop.js";
@@ -56,6 +57,8 @@ export type RuntimeLog = {
 };
 
 export type Runtime = {
+  /** Recent notifications, read back by id (see notifications.ts). */
+  notifications: Notifications;
   locks: AgentLocks;
   interrupts: Interrupts;
   transcript: TranscriptStore;
@@ -117,7 +120,7 @@ export function createRuntime(opts: {
   const reportedFailures = new Map<string, string>();
   const transcript = new TranscriptStore();
   const events = new EventBus(opts.log);
-  startNotifications(events);
+  const notifications = startNotifications(events);
   const devices = new DeviceGateway(events, opts.config.devices.timeout_ms);
   const sessions = new HostSessions(opts.nas);
   const files: FileStore = { nas: opts.nas, dir: opts.config.files.dir };
@@ -247,6 +250,7 @@ export function createRuntime(opts: {
 
   const deliverDeps: DeliverDeps = { db: opts.db, transcript, events, enqueue, preempt, work };
   const scheduler = createScheduler({
+    planAlerts: createPlanAlerts({ yaad: opts.yaad, events, log: opts.log }),
     db: opts.db,
     events,
     deliver: deliverDeps,
@@ -266,6 +270,7 @@ export function createRuntime(opts: {
   });
 
   const runtime: Runtime = {
+    notifications,
     locks,
     interrupts,
     transcript,
@@ -353,6 +358,7 @@ export function createRuntime(opts: {
         opts.log.warn({ code: "pass_failure_repeat", agentId }, "pass failed again with the error already reported");
       } else {
         reportedFailures.set(agentId, failure);
+        events.emit({ type: "agent_failed", agent_id: agentId, at: new Date().toISOString() });
         await reportFailure(agentId, message).catch((reportErr: unknown) => {
           opts.log.error({ err: reportErr, agentId }, "failure report failed");
         });
@@ -370,8 +376,8 @@ export function createRuntime(opts: {
 
   /**
    * reportFailure tells every agent waiting on the failed one that its work stopped, as a
-   * failure report that wakes it, so it does not wait on a dead worker. Ankur never gets one: hath's
-   * failures are its own to log, never his to read. Tool errors never get here: they come back
+   * failure report that wakes it, so it does not wait on a dead worker. Ankur gets no report, only the
+   * notification that the agent stopped (see notifications.ts), never the error's words. Tool errors never get here: they come back
    * to the model as tool results.
    */
   async function reportFailure(agentId: string, message: string): Promise<void> {

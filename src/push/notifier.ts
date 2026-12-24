@@ -8,26 +8,38 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { pushDevices } from "../db/schema.js";
-import type { EventBus, RuntimeEvent } from "../runtime/events.js";
+import type { EventBus, NotificationEvent, RuntimeEvent } from "../runtime/events.js";
 import type { RuntimeLog } from "../runtime/engine.js";
 import type { ApnsClient, ApnsPush } from "./apns.js";
 
-type Notification = Extract<RuntimeEvent, { type: "notification" }>;
+type Notification = NotificationEvent;
 type ThreadRead = Extract<RuntimeEvent, { type: "thread_read" }>;
 
-/** The alert for a message: a placeholder the extension replaces, the thread the OS groups it under, and the ids it fetches by. */
+/** What each alert says when the phone cannot fetch the words. */
+const PLACEHOLDER: Record<Notification["kind"], string> = {
+  message: "New message",
+  agent_error: "An agent stopped on an error",
+  route_failed: "A request was not routed",
+  plan_soon: "A plan starts soon",
+};
+
+/**
+ * The alert for a notification: a placeholder the extension replaces and the ids it fetches by. A message is fetched
+ * from its thread by agent and seq; the rest by their notification id. The thread is what the OS groups it under.
+ */
 export function alertPush(notification: Notification): ApnsPush {
+  const agentId = "agent_id" in notification ? notification.agent_id : null;
   return {
     type: "alert",
+    ...(notification.kind === "plan_soon" ? { collapseId: notification.id } : {}),
     payload: {
       aps: {
-        alert: { title: "dadi", body: "New message" },
+        alert: { title: "dadi", body: PLACEHOLDER[notification.kind] },
         "mutable-content": 1,
-        "thread-id": notification.agent_id,
+        "thread-id": agentId ?? notification.kind,
         "interruption-level": "active",
       },
-      agent_id: notification.agent_id,
-      seq: notification.seq,
+      ...(notification.kind === "message" ? { agent_id: notification.agent_id, seq: notification.seq } : { notification_id: notification.id, kind: notification.kind, ...(agentId === null ? {} : { agent_id: agentId }) }),
     },
   };
 }
@@ -83,7 +95,9 @@ export class PushNotifier {
   start(): void {
     this.unsubscribe = this.opts.events.subscribe((event) => {
       if (event.type === "notification") {
-        this.notified.set(event.agent_id, Math.max(event.seq, this.notified.get(event.agent_id) ?? 0));
+        if (event.kind === "message") {
+          this.notified.set(event.agent_id, Math.max(event.seq, this.notified.get(event.agent_id) ?? 0));
+        }
         this.track(this.broadcast(alertPush(event), event.id));
       } else if (event.type === "thread_read" && this.notified.has(event.agent_id)) {
         const newest = this.notified.get(event.agent_id) as number;
