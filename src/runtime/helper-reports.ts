@@ -16,7 +16,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agents, deliveredReports, helperSteers } from "../db/schema.js";
 import type { HelperReport, NasClient } from "../nas/client.js";
-import { boxLink } from "./box-link.js";
+import { boxLink, tabLink } from "./box-link.js";
 import type { DeliverDeps } from "./deliver.js";
 import { recordActivity, siteReadRow } from "./activity.js";
 import { rewake } from "./rewake.js";
@@ -147,7 +147,7 @@ export class HelperReports {
       await recordActivity(db, { agentId: report.agent_id, ...siteReadRow(report) });
     }
     await rewake(this.deps.deliver, report.agent_id, {
-      content: [`${HEADLINES[report.state]}${stoppedBy(report)} (${report.task}${tabOf(report)}):`, report.text, ...links].join("\n"),
+      content: [`${HEADLINES[report.state]}${stoppedBy(report)} (${report.task}${tabOf(report)}):`, report.text, ...links, ...linkForAnkur(report)].join("\n"),
       kind: "helper_result",
     });
     await takeWatch(db, report.agent_id, report.task);
@@ -169,6 +169,14 @@ const HEADLINES: Record<HelperReport["state"], string> = {
 /** A browser report's tab, as ", tab T": the handle to steer the same tab again; nothing for a terminal. */
 function tabOf(report: HelperReport): string {
   return report.tab === undefined ? "" : `, tab ${report.tab}`;
+}
+
+/** linkForAnkur is, on a browser `needs` report, the tab as the link a message to Ankur carries when the step is his, named by the last host it showed; nothing otherwise. */
+function linkForAnkur(report: HelperReport): string[] {
+  if (report.state !== "needs" || report.tab === undefined) {
+    return [];
+  }
+  return [`If the step is Ankur's, link him the tab: ${tabLink(report.tab, report.hosts.at(-1) ?? "the tab")}`];
 }
 
 /** The stopper a report names, as " (by X)", or nothing when Nas names none: hath never assumes it was Ankur. */

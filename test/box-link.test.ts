@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boxLink, inboxFolder } from "../src/runtime/box-link.js";
+import { boxLink, inboxFolder, tabLink } from "../src/runtime/box-link.js";
 
 test("boxLink encodes each segment as the clients do, and escapes brackets in the name", () => {
   assert.equal(boxLink("/var/home/dadi/School/hw3.pdf"), "[hw3.pdf](box:///var/home/dadi/School/hw3.pdf)");
@@ -14,4 +14,9 @@ test("boxLink encodes each segment as the clients do, and escapes brackets in th
 test("the Inbox folder is the month of the date, zero-padded", () => {
   assert.equal(inboxFolder(new Date(2026, 10, 26, 9, 30)), "/var/home/dadi/Inbox/2026-11");
   assert.equal(inboxFolder(new Date(2027, 0, 2)), "/var/home/dadi/Inbox/2027-01");
+});
+
+test("tabLink is the tab:// link the clients parse, with brackets escaped in the title", () => {
+  assert.equal(tabLink("t-f2d13353", "jobs.lever.co"), "[jobs.lever.co](tab://t-f2d13353)");
+  assert.equal(tabLink("t-0001", "Apply [Lever]"), "[Apply \\[Lever\\]](tab://t-0001)");
 });

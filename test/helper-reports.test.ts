@@ -263,7 +263,7 @@ test("a browser report names the tab to steer again and the new results read as 
   const { runtime } = harness();
   await handle.db.insert(helperSteers).values({ task: "task/browser/3", agentId: "reporter", message: "go" });
 
-  await runtime.helperReports.handle(report({ state: "needs", tab: "t-0001", text: "2FA code texted to ***3805", at: "2026-10-29T14:01:00.000000000Z" }));
+  await runtime.helperReports.handle(report({ state: "needs", tab: "t-0001", hosts: ["jobs.lever.co"], text: "2FA code texted to ***3805", at: "2026-10-29T14:01:00.000000000Z" }));
   await runtime.helperReports.handle(report({ task: "task/browser/2", id: "2", state: "did_not_finish", tab: "t-0001", text: "did not finish: act: ok", at: "2026-10-29T14:02:00.000000000Z" }));
   await runtime.helperReports.handle(report({ task: "task/browser/3", id: "3", state: "interrupted", tab: "t-0001", text: "interrupted by Ankur", at: "2026-10-29T14:03:00.000000000Z" }));
   await runtime.waitUntilIdle();
@@ -271,7 +271,7 @@ test("a browser report names the tab to steer again and the new results read as 
   assert.deepEqual(
     reports(runtime).map((row) => row.content),
     [
-      "Browser helper needs something from you (task/browser/1, tab t-0001):\n2FA code texted to ***3805",
+      "Browser helper needs something from you (task/browser/1, tab t-0001):\n2FA code texted to ***3805\nIf the step is Ankur's, link him the tab: [jobs.lever.co](tab://t-0001)",
       "Browser helper did not finish (task/browser/2, tab t-0001):\ndid not finish: act: ok",
       "Browser helper was interrupted (task/browser/3, tab t-0001):\ninterrupted by Ankur",
     ],

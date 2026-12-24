@@ -22,3 +22,8 @@ export function boxLink(path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1).replace(/[\\[\]]/g, "\\$&");
   return `[${name}](box://${path.split("/").map(encodeSegment).join("/")})`;
 }
+
+/** tabLink is the Markdown link to an agent's browser tab `tab` (Nas's tab id): `title` as the text (brackets escaped) and its `tab://` target, as the clients parse it (Thaali `tabLink.ts`). */
+export function tabLink(tab: string, title: string): string {
+  return `[${title.replace(/[\\[\]]/g, "\\$&")}](tab://${encodeSegment(tab)})`;
+}
