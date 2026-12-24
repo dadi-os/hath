@@ -22,8 +22,8 @@ test("tabLink is the tab:// link the clients parse, with brackets escaped in the
 });
 
 test("folder, workspace and agent links are the same grammar as tab links", () => {
-  assert.equal(folderLink("f-12ab", "Netflix [2027]"), "[Netflix \\[2027\\]](folder://f-12ab)");
-  assert.equal(workspaceLink("w-0001", "School"), "[School](workspace://w-0001)");
+  assert.equal(folderLink("f-3a9c01de", "Netflix [2027]"), "[Netflix \\[2027\\]](folder://f-3a9c01de)");
+  assert.equal(workspaceLink("w-7be24c10", "School"), "[School](workspace://w-7be24c10)");
   assert.equal(agentLink("cse-335-specialist", "CSE 335"), "[CSE 335](agent://cse-335-specialist)");
   assert.equal(agentLink("a(1)", "x"), "[x](agent://a%281%29)");
 });
