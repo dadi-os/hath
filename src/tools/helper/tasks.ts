@@ -150,7 +150,7 @@ function minutesSince(at: string): number {
 export const listTerminals = defineTool({
   name: "list_terminals",
   description:
-    "List your terminal tasks: id, status (working, paused while Ankur drives it, idle, asking for something, or asleep or stopped), purpose, the directory and files it has touched and minutes since it last did anything. Use it to find your own task to steer with steer_terminal instead of starting another. all: true lists every terminal task on the box with its owner; a task another agent started belongs to that agent.",
+    "List your terminal tasks: id, status (working, paused while Ankur drives it, idle, asking for something, or asleep or stopped), tab (the link id of its open shell, linked as `[title](tab://<tab>)`; absent when the shell is not open now because the task is asleep, so it cannot be linked), purpose, the directory and files it has touched and minutes since it last did anything. Use it to find your own task to steer with steer_terminal instead of starting another. all: true lists every terminal task on the box with its owner; a task another agent started belongs to that agent.",
   input: listInput,
   inputSchema: {
     type: "object",
@@ -165,6 +165,7 @@ export const listTerminals = defineTool({
       terminals: tasks.map((task) => ({
         id: task.task,
         status: task.status,
+        ...(task.tab === undefined ? {} : { tab: task.tab }),
         ...(all ? { owner: task.owner } : {}),
         purpose: task.purpose,
         current: task.state,

@@ -166,17 +166,17 @@ const HEADLINES: Record<HelperReport["state"], string> = {
   interrupted: "Browser helper was interrupted",
 };
 
-/** A browser report's tab, as ", tab T": the handle to steer the same tab again; nothing for a terminal. */
+/** A report's tab, as ", tab T": a browser's handle to steer the same tab again, a terminal task's open shell; nothing without one. */
 function tabOf(report: HelperReport): string {
   return report.tab === undefined ? "" : `, tab ${report.tab}`;
 }
 
-/** linkForAnkur is, on a browser `needs` report, the tab as the link a message to Ankur carries when the step is his, named by the last host it showed; nothing otherwise. */
+/** linkForAnkur is, on a `needs` or `needs_input` report, the tab as the link a message to Ankur carries when the step is his, named by the last host it showed or "the terminal"; nothing otherwise. */
 function linkForAnkur(report: HelperReport): string[] {
-  if (report.state !== "needs" || report.tab === undefined) {
+  if ((report.state !== "needs" && report.state !== "needs_input") || report.tab === undefined) {
     return [];
   }
-  return [`If the step is Ankur's, link him the tab: ${tabLink(report.tab, report.hosts.at(-1) ?? "the tab")}`];
+  return [`If the step is Ankur's, link him the tab: ${tabLink(report.tab, report.hosts.at(-1) ?? (report.kind === "terminal" ? "the terminal" : "the tab"))}`];
 }
 
 /** The stopper a report names, as " (by X)", or nothing when Nas names none: hath never assumes it was Ankur. */

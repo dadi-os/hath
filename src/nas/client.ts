@@ -23,7 +23,7 @@ const reportSchema = z
     files: z.array(z.string()),
     /** The hosts the helper navigated to for this report, each once; empty for a terminal task or a browser that loaded no page. */
     hosts: z.array(z.string()),
-    /** The agent tab a browser run worked on: the handle to steer it again; absent for a terminal task. */
+    /** The agent tab the task worked on: a browser run's handle to steer it again, or a terminal task's open shell; absent for a terminal task asleep or stopped. */
     tab: z.string().min(1).optional(),
     at: z.string().min(1),
     /** Who stopped the task, on a `stopped` report: "ankur" from the takeover UI, else an agent id or "hath". */
@@ -44,7 +44,7 @@ const taskSchema = z
     /** What the task holds open (a shell, a browser); absent when it holds none. */
     resource: z.string().optional(),
     state: z.string(),
-    /** The agent tab a browser run works on; absent for a terminal task. */
+    /** The agent tab the task works on: a browser run's, or a terminal task's open shell; absent for a terminal task asleep or stopped. */
     tab: z.string().optional(),
     /** The address of the page in the tab of a working browser run; absent otherwise. */
     active_url: z.string().optional(),

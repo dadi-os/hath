@@ -82,6 +82,9 @@ test("list_terminals lists the caller's own tasks, and everyone's with all", asy
 
   const own = JSON.parse((await listTerminals.handler(ctx, {})).content).terminals;
   assert.deepEqual(own, [{ id: "task/terminal/1", status: "idle", purpose: "portal", current: "/var/home/dadi/repo", idle_minutes: 12 }]);
+  nas.tasks.set(task.task, { ...nas.tasks.get(task.task)!, tab: "t-task-1" });
+  const open = JSON.parse((await listTerminals.handler(ctx, {})).content).terminals;
+  assert.deepEqual(open[0], { id: "task/terminal/1", status: "idle", tab: "t-task-1", purpose: "portal", current: "/var/home/dadi/repo", idle_minutes: 12 });
   const everyone = JSON.parse((await listTerminals.handler(ctx, { all: true })).content).terminals as Array<{ id: string; owner: string }>;
   assert.deepEqual(everyone.map((entry) => [entry.id, entry.owner]), [["task/terminal/1", "a1"], ["task/terminal/2", "a2"]], "browser runs are not terminals");
 });

@@ -50,6 +50,12 @@ test("a report that does not match its schema stops the stream loudly", async ()
   assert.match(String(error), /Nas response is malformed/);
 });
 
+test("a terminal report's tab is accepted present or absent", async () => {
+  const terminal = { ...report, task: "task/terminal/4", kind: "terminal", id: "4", state: "needs_input", hosts: [] };
+  const { events } = await collect(parseEvents(chunks(`data: ${JSON.stringify({ ...terminal, tab: "t-task-4" })}\n\n`, `data: ${JSON.stringify(terminal)}\n\n`)));
+  assert.deepEqual(events, [{ type: "helper_report", report: { ...terminal, tab: "t-task-4" } }, { type: "helper_report", report: terminal }]);
+});
+
 test("a stopped report is a report the stream accepts", async () => {
   const stopped = { ...report, state: "stopped", text: "Ankur stopped this task while he was driving it." };
   const { events } = await collect(parseEvents(chunks(`data: ${JSON.stringify(stopped)}\n\n`)));

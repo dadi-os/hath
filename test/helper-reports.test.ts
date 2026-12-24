@@ -278,6 +278,24 @@ test("a browser report names the tab to steer again and the new results read as 
   );
 });
 
+test("a terminal report names its open shell and links it to Ankur when the step is his", async () => {
+  await resetRuntime(handle.sql, handle.db, config);
+  await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
+  const { runtime } = harness();
+
+  await runtime.helperReports.handle(report({ task: "task/terminal/1", kind: "terminal", id: "1", state: "needs_input", tab: "t-task-1", text: "sudo password prompt", at: "2026-10-29T14:01:00.000000000Z" }));
+  await runtime.helperReports.handle(report({ task: "task/terminal/2", kind: "terminal", id: "2", state: "done", text: "built", at: "2026-10-29T14:02:00.000000000Z" }));
+  await runtime.waitUntilIdle();
+
+  assert.deepEqual(
+    reports(runtime).map((row) => row.content),
+    [
+      "Helper needs something from you (task/terminal/1, tab t-task-1):\nsudo password prompt\nIf the step is Ankur's, link him the tab: [the terminal](tab://t-task-1)",
+      "Helper finished (task/terminal/2):\nbuilt",
+    ],
+  );
+});
+
 test("an interrupted browser run of an agent whose steer was forgotten by a stop is not delivered, but Ankur's interrupt is", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
