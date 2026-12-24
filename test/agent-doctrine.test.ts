@@ -45,3 +45,10 @@ test("the shared doctrine states the time rules and five hard rules, no preset d
   const hard = system.slice(system.indexOf("## Hard rules"), system.indexOf("## Mail and lifecycle"));
   assert.equal(hard.match(/^\d\. /gm)?.length, 5);
 });
+
+test("the shared doctrine sends a human step in a tab to Ankur as a tab link", () => {
+  const system = readFileSync(new URL("../prompts/system.md", import.meta.url), "utf8");
+  for (const phrase of ["**A human step in a browser tab**", "tab://id", "finishes `needs`"]) {
+    assert.ok(system.includes(phrase), phrase);
+  }
+});
