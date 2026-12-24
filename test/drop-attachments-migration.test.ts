@@ -75,7 +75,7 @@ test("the SQL encoding is the one the runtime and the clients write", async () =
   const path = "/var/home/dadi/Inbox/2026-11/Résumé (final) [v2] 100%.pdf";
   const filename = "Résumé (final) [v2] 100%.pdf";
   const result = await migrate({ m1: "" }, [{ message: "m1", position: 0, filename, path }]);
-  assert.equal(result.m1, fileLink(path));
+  assert.equal(result.m1, fileLink(path).replace("](file://", "](box://"));
 });
 
 test("a message's file that is not in the Inbox yet stops the migration before anything changes", async () => {
