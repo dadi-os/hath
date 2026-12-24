@@ -34,6 +34,15 @@ test("steer_browser with a tab continues on that tab, and a gone tab is an ordin
   assert.equal(nas.startTaskCalls.length, 0, "browser steers never use the terminal task routes");
 });
 
+test("steer_browser takes a tab:// link as the tab it names and refuses another scheme", async () => {
+  const nas = mockNas();
+  const { ctx } = ctxFor(nas);
+  await steerBrowser.handler(ctx, { message: "start" });
+  await steerBrowser.handler(ctx, { tab: "tab://tab-1", message: "next" });
+  assert.equal(nas.steerBrowserCalls[1]?.tab, "tab-1");
+  await assert.rejects(steerBrowser.handler(ctx, { tab: "folder://f-1", message: "next" }), { type: "invalid_tab" });
+});
+
 test("steer_browser with no message lists the agent's open tabs, and a tab without a message is refused", async () => {
   const nas = mockNas();
   const { ctx } = ctxFor(nas, "a1");

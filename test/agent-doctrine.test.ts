@@ -57,10 +57,13 @@ test("the shared doctrine tells file, tab and website links apart, each as a nam
   const system = readFileSync(new URL("../prompts/system.md", import.meta.url), "utf8");
   const links = system.slice(system.indexOf("- **Links.**"), system.indexOf("- **A human step in a browser tab**"));
   assert.ok(links.length > 0, "the Links section sits before the human-step rule");
-  for (const phrase of ["**A file or folder on the box**", "**A browser tab you or your helper have open**", "**A website that is none of your tabs**", "never a bare path, a bare URL, or a URL as its own text", "never stands in for the tab", "%20"]) {
+  for (const phrase of ["**A file or folder on the box**", "**A tab you or your helper have open**", "**A place to work, a context, a person to talk to**", "**A website that is none of your tabs**", "never a bare path, a bare URL, or a URL as its own text", "never stands in for the tab", "%20"]) {
     assert.ok(links.includes(phrase), phrase);
   }
   assert.match(links, /\[[^\]]+\]\(box:\/\/\/var\/home\/dadi\/[^\s)]+\)/, "a box link example with an encoded absolute path");
   assert.match(links, /\[[^\]]+\]\(tab:\/\/t-[0-9a-f]+\)/, "a tab link example");
+  for (const scheme of ["folder", "workspace", "agent"]) {
+    assert.match(links, new RegExp(`\\[[^\\]]+\\]\\(${scheme}://[^\\s)]+\\)`), `a ${scheme} link example`);
+  }
   assert.match(links, /\[[^\]]+\]\(https:\/\/[^\s)]+\)/, "a website link example");
 });

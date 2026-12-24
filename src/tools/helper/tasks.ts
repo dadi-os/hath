@@ -10,6 +10,7 @@ import { defineTool } from "../types.js";
 import { recordActivity } from "../../runtime/activity.js";
 import { helperSteers } from "../../db/schema.js";
 import type { Db } from "../../db/client.js";
+import { tabId } from "../../runtime/box-link.js";
 import { fail, failWithoutAgentIdentity, ok, type ToolContext } from "../shared.js";
 
 /** The kinds of task address: a browser run is atomic and has no stop, interrupt aside, so the agent-facing tools list and stop terminals only. */
@@ -47,7 +48,7 @@ const idProperty = {
 export const steerBrowser = defineTool({
   name: "steer_browser",
   description:
-    "Get work done in a real browser and carry on. With a message it returns { tab } at once; the helper works that one job on one tab and its result arrives later as a message that wakes you: a short answer (about 600 characters) to exactly what you asked, a line for each source it could not read, and a link to a detail file and any downloads. Without tab, the job runs in a new tab in your own workspace. With tab (the handle a steer returned or this tool listed) it continues on that tab, which still holds its page and sign-ins and remembers only its last result, a short action log and the page as it is now. A tab closes one hour after you, the helper or Ankur last used it (his opening it counts) and takes its page with it; nobody else closes it, so leave it open when the work is done. If the tab is gone the call fails and you steer again without tab; a tab that is not yours (another agent's, or a popup) is refused. A helper still working a tab refuses a second steer to it. The helper cannot wait for you: when it needs something only you can give (a texted code, a choice) or fails, that comes back as its result, and you steer the same tab again with the answer. A tab is linked to Ankur as `[title](tab://<tab>)`. It signs in from the vault, clicks, fills and submits forms, downloads and uploads. Use it for anything behind a sign-in or that needs clicking, forms or several steps; web_search and web_fetch answer public pages at once. Called with no message it returns your open tabs: tab, domain, title, minutes since last use and whether a helper is working it.",
+    "Get work done in a real browser and carry on. With a message it returns { tab } at once; the helper works that one job on one tab and its result arrives later as a message that wakes you: a short answer (about 600 characters) to exactly what you asked, a line for each source it could not read, and a link to a detail file and any downloads. Without tab, the job runs in a new tab in your own workspace. With tab (the handle a steer returned or this tool listed, or a `tab://` link you were given) it continues on that tab, which still holds its page and sign-ins and remembers only its last result, a short action log and the page as it is now. A tab closes one hour after you, the helper or Ankur last used it (his opening it counts) and takes its page with it; nobody else closes it, so leave it open when the work is done. If the tab is gone the call fails and you steer again without tab; a tab that is not yours (another agent's, or a popup) is refused. A helper still working a tab refuses a second steer to it. The helper cannot wait for you: when it needs something only you can give (a texted code, a choice) or fails, that comes back as its result, and you steer the same tab again with the answer. A tab is linked as `[title](tab://<tab>)`; the tab handles this tool returns and lists are link ids. It signs in from the vault, clicks, fills and submits forms, downloads and uploads. Use it for anything behind a sign-in or that needs clicking, forms or several steps; web_search and web_fetch answer public pages at once. Called with no message it returns your open tabs: tab, domain, title, minutes since last use and whether a helper is working it.",
   input: steerBrowserInput,
   inputSchema: {
     type: "object",
@@ -57,7 +58,7 @@ export const steerBrowser = defineTool({
         type: "string",
         description: "The outcome, the site, what to bring back, text that must go out exactly as approved, and Ankur's words when the work rests on them; or, with tab, the next step, correction or answer. The helper already knows how to sign in, that a question is read-only, the shape of its result and which time zone a site shows: never repeat those. Leave out to list your open tabs.",
       },
-      tab: { type: "string", description: "The handle of one of your open tabs, to continue the work on it; leave out to open a new tab" },
+      tab: { type: "string", description: "The handle (or `tab://` link) of one of your open tabs, to continue the work on it; leave out to open a new tab" },
     },
   },
   async handler(ctx, parsed) {
@@ -82,7 +83,7 @@ export const steerBrowser = defineTool({
     const started = await ctx.nas.steerBrowser({
       agent_id: ctx.callerId,
       message: parsed.message,
-      ...(parsed.tab !== undefined ? { tab: parsed.tab } : {}),
+      ...(parsed.tab !== undefined ? { tab: tabId(parsed.tab) } : {}),
     });
     await noteSteer(ctx.db, started.task, ctx.callerId, parsed.message);
     ctx.events.emit({ type: "sessions_changed", at: new Date().toISOString() });

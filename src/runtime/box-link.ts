@@ -4,6 +4,8 @@
  * parentheses included, which would end a Markdown link early.
  */
 
+import { HathError } from "../errors.js";
+
 /** The dadi home on the box, where uploads live. */
 export const BOX_HOME = "/var/home/dadi";
 
@@ -23,7 +25,42 @@ export function boxLink(path: string): string {
   return `[${name}](box://${path.split("/").map(encodeSegment).join("/")})`;
 }
 
-/** tabLink is the Markdown link to an agent's browser tab `tab` (Nas's tab id): `title` as the text (brackets escaped) and its `tab://` target, as the clients parse it (Thaali `tabLink.ts`). */
+/** linkText is `name` as link text, brackets escaped. */
+const linkText = (name: string): string => name.replace(/[\\[\]]/g, "\\$&");
+
+/** linkTarget is the `scheme://` target for `id`, an id as Nas and Hath hand it out (no slash, no whitespace); anything else is a `invalid_link_id` error. */
+function linkTarget(scheme: string, id: string): string {
+  if (!/^[^\s/]+$/.test(id)) {
+    throw new HathError(422, "invalid_link_id", `${JSON.stringify(id)} is not an id for a ${scheme}:// link`);
+  }
+  return `${scheme}://${encodeSegment(id)}`;
+}
+
+/** tabLink is the Markdown link to a tab of any kind (web, file, terminal, session) by its tree id `tab`: `title` as the text (brackets escaped) and its `tab://` target, as the clients parse it (Thaali `tabLink.ts`). */
 export function tabLink(tab: string, title: string): string {
-  return `[${title.replace(/[\\[\]]/g, "\\$&")}](tab://${encodeSegment(tab)})`;
+  return `[${linkText(title)}](${linkTarget("tab", tab)})`;
+}
+
+/** folderLink is the Markdown link to the workspace folder `folder` (its id), as the clients parse `folder://`. */
+export function folderLink(folder: string, title: string): string {
+  return `[${linkText(title)}](${linkTarget("folder", folder)})`;
+}
+
+/** workspaceLink is the Markdown link to the workspace `workspace` (its id), as the clients parse `workspace://`. */
+export function workspaceLink(workspace: string, title: string): string {
+  return `[${linkText(title)}](${linkTarget("workspace", workspace)})`;
+}
+
+/** agentLink is the Markdown link to the agent `agent` (its id, which is what list_agents returns), as the clients parse `agent://`. */
+export function agentLink(agent: string, title: string): string {
+  return `[${linkText(title)}](${linkTarget("agent", agent)})`;
+}
+
+/** tabId is the tab id in `handle`, a bare id or a `tab://<id>` link target; anything else is an `invalid_tab` error. */
+export function tabId(handle: string): string {
+  const id = handle.startsWith("tab://") ? handle.slice("tab://".length) : handle;
+  if (!/^[^\s/:%]+$/.test(id)) {
+    throw new HathError(422, "invalid_tab", `${JSON.stringify(handle)} is not a tab id or a tab:// link`);
+  }
+  return id;
 }

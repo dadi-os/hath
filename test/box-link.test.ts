@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boxLink, inboxFolder, tabLink } from "../src/runtime/box-link.js";
+import { agentLink, boxLink, folderLink, inboxFolder, tabId, tabLink, workspaceLink } from "../src/runtime/box-link.js";
 
 test("boxLink encodes each segment as the clients do, and escapes brackets in the name", () => {
   assert.equal(boxLink("/var/home/dadi/School/hw3.pdf"), "[hw3.pdf](box:///var/home/dadi/School/hw3.pdf)");
@@ -19,4 +19,27 @@ test("the Inbox folder is the month of the date, zero-padded", () => {
 test("tabLink is the tab:// link the clients parse, with brackets escaped in the title", () => {
   assert.equal(tabLink("t-f2d13353", "jobs.lever.co"), "[jobs.lever.co](tab://t-f2d13353)");
   assert.equal(tabLink("t-0001", "Apply [Lever]"), "[Apply \\[Lever\\]](tab://t-0001)");
+});
+
+test("folder, workspace and agent links are the same grammar as tab links", () => {
+  assert.equal(folderLink("f-12ab", "Netflix [2027]"), "[Netflix \\[2027\\]](folder://f-12ab)");
+  assert.equal(workspaceLink("w-0001", "School"), "[School](workspace://w-0001)");
+  assert.equal(agentLink("cse-335-specialist", "CSE 335"), "[CSE 335](agent://cse-335-specialist)");
+  assert.equal(agentLink("a(1)", "x"), "[x](agent://a%281%29)");
+});
+
+test("a link id with nothing, a slash or whitespace is refused with invalid_link_id", () => {
+  for (const build of [tabLink, folderLink, workspaceLink, agentLink]) {
+    for (const id of ["", "a/b", "a b\n", "t-1/"]) {
+      assert.throws(() => build(id, "x"), { type: "invalid_link_id" });
+    }
+  }
+});
+
+test("tabId takes a bare id or a tab:// link target, and refuses anything else", () => {
+  assert.equal(tabId("t-f68e203d"), "t-f68e203d");
+  assert.equal(tabId("tab://t-f68e203d"), "t-f68e203d");
+  for (const bad of ["", "tab://", "tab://a/b", "folder://f-1", "https://x.test/", "a b", "tab://%zz"]) {
+    assert.throws(() => tabId(bad), { type: "invalid_tab" }, bad);
+  }
 });
