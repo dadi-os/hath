@@ -63,8 +63,7 @@ test("stopping an agent halts every working helper it steered, drops its watch, 
   } finally {
     await app.close();
   }
-  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }], "the terminal task is halted after its interrupt");
-  assert.deepEqual(nas.interruptCalls.sort(), ["task/browser/2", "task/terminal/1"], "every working helper is interrupted, whatever its kind; the terminal task is then halted");
+  assert.deepEqual(nas.interruptCalls.sort(), ["task/browser/2", "task/terminal/1"], "every working helper is interrupted, whatever its kind, and none is closed");
   assert.equal((await handle.db.select().from(helperSteers).where(eq(helperSteers.agentId, agentId))).length, 0, "its steers are forgotten, so the late reports do not wake the stopped agent");
   assert.equal((await handle.db.select().from(reminders).where(eq(reminders.agentId, agentId))).length, 1, "reminders are untouched");
   const [row] = await handle.db.select().from(agentActivity).where(and(eq(agentActivity.agentId, agentId), eq(agentActivity.kind, "stop")));
@@ -99,7 +98,7 @@ test("a stop drops the passes already queued for the agent, and something new st
   assert.equal(dwar.agentCalls.length, 2);
 });
 
-test("stop_task halts one helper task and records the stop", async () => {
+test("stop_task interrupts one helper task and records the stop", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const agentId = await insertAgent(handle.db, { id: "stop-task-agent", systemPrompt: "agent" });
   const { runtime, nas } = harness();
@@ -108,11 +107,12 @@ test("stop_task halts one helper task and records the stop", async () => {
 
   const stopped = await executeTool(ctx, call("st1", "stop_task", { id: "task/terminal/1" }));
   assert.equal(stopped.isError, false, stopped.content);
-  assert.deepEqual(JSON.parse(stopped.content), { stopped: "task/terminal/1", status: "stopped" });
-  assert.deepEqual(nas.haltTaskCalls, [{ kind: "terminal", id: "1" }]);
+  assert.deepEqual(JSON.parse(stopped.content), { stopped: "task/terminal/1", status: "idle" });
+  assert.deepEqual(nas.interruptCalls, ["task/terminal/1"]);
   const [row] = await handle.db.select().from(agentActivity).where(and(eq(agentActivity.agentId, agentId), eq(agentActivity.kind, "stop")));
   assert.equal(row?.subject, "task/terminal/1");
   assert.equal((await executeTool(ctx, call("st2", "stop_task", { id: "browser/1" }))).isError, true);
+  assert.equal(nas.interruptCalls.length, 1);
 });
 
 test("a message from Ankur cancels the model call in flight and is read first; one from an agent does not", async () => {

@@ -179,12 +179,12 @@ test("a report's detail file is linked ahead of its files, and its text stays wh
   );
 });
 
-test("a needs_input report and a failure say so, and a report for a missing agent is dropped but marked", async () => {
+test("a needs report and a failure say so, and a report for a missing agent is dropped but marked", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
   const { runtime } = harness();
 
-  await runtime.helperReports.handle(report({ state: "needs_input", text: "What is the code?" }));
+  await runtime.helperReports.handle(report({ state: "needs", text: "What is the code?" }));
   await runtime.helperReports.handle(report({ state: "failed", text: "Blocked.", at: "2026-10-29T14:05:00.000000000Z" }));
   await runtime.helperReports.handle(report({ task: "task/browser/9", id: "9", agent_id: "nobody" }));
   await runtime.waitUntilIdle();
@@ -195,23 +195,6 @@ test("a needs_input report and a failure say so, and a report for a missing agen
   );
   const marked = await handle.db.select().from(deliveredReports).where(eq(deliveredReports.task, "task/browser/9"));
   assert.equal(marked.length, 1);
-});
-
-test("a stopped report names who stopped the helper only when Nas says, and never assumes Ankur", async () => {
-  await resetRuntime(handle.sql, handle.db, config);
-  await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
-  const { runtime } = harness();
-  await handle.db.insert(helperSteers).values({ task: "task/browser/1", agentId: "reporter", message: "go" });
-
-  await runtime.helperReports.handle(report({ state: "stopped", text: "Stopped.", at: "2026-10-29T14:01:00.000000000Z" }));
-  await runtime.helperReports.handle(report({ state: "stopped", stopped_by: "ankur", text: "Stopped.", at: "2026-10-29T14:02:00.000000000Z" }));
-  await runtime.helperReports.handle(report({ state: "stopped", stopped_by: "hath", text: "Stopped.", at: "2026-10-29T14:03:00.000000000Z" }));
-  await runtime.waitUntilIdle();
-
-  assert.deepEqual(
-    reports(runtime).map((row) => row.content),
-    ["Helper stopped (task/browser/1):\nStopped.", "Helper stopped (by Ankur) (task/browser/1):\nStopped.", "Helper stopped (by hath) (task/browser/1):\nStopped."],
-  );
 });
 
 test("the stream is followed: a pushed report is delivered, and a dropped stream reconnects and reconciles", async () => {
@@ -284,7 +267,7 @@ test("a terminal report names its open shell and links it to Ankur when the step
   await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
   const { runtime } = harness();
 
-  await runtime.helperReports.handle(report({ task: "task/terminal/1", kind: "terminal", id: "1", state: "needs_input", tab: "t-task-1", text: "sudo password prompt", at: "2026-10-29T14:01:00.000000000Z" }));
+  await runtime.helperReports.handle(report({ task: "task/terminal/1", kind: "terminal", id: "1", state: "needs", tab: "t-task-1", text: "sudo password prompt", at: "2026-10-29T14:01:00.000000000Z" }));
   await runtime.helperReports.handle(report({ task: "task/terminal/2", kind: "terminal", id: "2", state: "done", text: "built", at: "2026-10-29T14:02:00.000000000Z" }));
   await runtime.waitUntilIdle();
 
@@ -297,7 +280,7 @@ test("a terminal report names its open shell and links it to Ankur when the step
   );
 });
 
-test("an interrupted or stopped helper of either kind whose steer was forgotten by a stop is not delivered, but Ankur's interrupt is", async () => {
+test("an interrupted helper of either kind whose steer was forgotten by a stop is not delivered, but Ankur's interrupt is", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   await insertAgent(handle.db, { id: "reporter", systemPrompt: "reports" });
   const { runtime } = harness();
@@ -308,7 +291,6 @@ test("an interrupted or stopped helper of either kind whose steer was forgotten 
   await runtime.waitUntilIdle();
 
   await runtime.helperReports.handle(report({ task: "task/terminal/5", kind: "terminal", id: "5", state: "interrupted", tab: "t-5", text: "interrupted by Ankur: its running command was cancelled", at: "2026-10-29T14:03:00.000000000Z" }));
-  await runtime.helperReports.handle(report({ task: "task/terminal/6", kind: "terminal", id: "6", state: "stopped", text: "Stopped.", at: "2026-10-29T14:04:00.000000000Z" }));
   await runtime.waitUntilIdle();
 
   assert.deepEqual(reports(runtime).map((row) => row.content), ["Helper was interrupted (task/browser/2, tab t-2):\ninterrupted by Ankur"]);

@@ -1,3 +1,4 @@
+import { HathError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { listTerminals, parseTaskAddress, steerBrowser, steerTerminal, stopTask } from "../src/tools/helper/tasks.js";
@@ -23,14 +24,16 @@ test("steer_browser without a tab opens one and returns its handle at once", asy
   assert.equal(emitted.length, 1, "the UI is told the sessions changed");
 });
 
-test("steer_browser with a tab continues on that tab, and a gone tab is an ordinary tool error", async () => {
+test("steer_browser with a tab continues on that tab, and a gone tab is a tool error that says what to do", async () => {
   const nas = mockNas();
   const { ctx } = ctxFor(nas);
   await steerBrowser.handler(ctx, { message: "start" });
   const again = await steerBrowser.handler(ctx, { tab: "tab-1", message: "the code is 123456" });
   assert.deepEqual(JSON.parse(again.content), { tab: "tab-1" });
   assert.equal(nas.steerBrowserCalls[1]?.tab, "tab-1");
-  await assert.rejects(steerBrowser.handler(ctx, { tab: "tab-99", message: "x" }), /tab tab-99 is gone; steer again without tab/);
+  const gone = await steerBrowser.handler(ctx, { tab: "tab-99", message: "x" });
+  assert.equal(gone.isError, true);
+  assert.match(gone.content, /^tab_gone: .*Steer again without tab/);
   assert.equal(nas.startTaskCalls.length, 0, "browser steers never use the terminal task routes");
 });
 
@@ -89,12 +92,35 @@ test("list_terminals lists the caller's own tasks, and everyone's with all", asy
   assert.deepEqual(everyone.map((entry) => [entry.id, entry.owner]), [["task/terminal/1", "a1"], ["task/terminal/2", "a2"]], "browser runs are not terminals");
 });
 
-test("stop_task refuses a browser run, which has no stop", async () => {
+test("stop_task interrupts a task of either kind and records the stop; a malformed id is refused", async () => {
   const nas = mockNas();
   const { ctx } = ctxFor(nas);
-  const stopped = await stopTask.handler(ctx, { id: "task/browser/1" });
-  assert.equal(stopped.isError, true);
-  assert.equal(nas.haltTaskCalls.length, 0);
+  await steerTerminal.handler(ctx, { message: "build" });
+  await steerBrowser.handler(ctx, { message: "read it" });
+  for (const id of ["task/terminal/1", "task/browser/2"]) {
+    const stopped = await stopTask.handler(ctx, { id });
+    assert.deepEqual(JSON.parse(stopped.content), { stopped: id, status: "idle" });
+  }
+  assert.deepEqual(nas.interruptCalls, ["task/terminal/1", "task/browser/2"]);
+  const bad = await stopTask.handler(ctx, { id: "3" });
+  assert.equal(bad.isError, true);
+  assert.equal(nas.interruptCalls.length, 2);
+});
+
+test("a Nas refusal the agent can act on is a tool error with its code and what to do; any other error is thrown", async () => {
+  const nas = mockNas();
+  const { ctx } = ctxFor(nas);
+  const refusing = (type: string, status: number) => ({ ...nas, steerBrowser: async () => { throw new HathError(status, type, "x"); } });
+  for (const [type, status, hint] of [["not_your_task", 403, /another agent/], ["not_your_tab", 403, /not one of yours/], ["web_unavailable", 503, /did not start/]] as const) {
+    const result = await steerBrowser.handler({ ...ctx, nas: refusing(type, status) } as typeof ctx, { message: "x" });
+    assert.equal(result.isError, true);
+    assert.match(result.content, new RegExp(`^${type}: `));
+    assert.match(result.content, hint);
+  }
+  const other = { ...nas, steerBrowser: async () => { throw new HathError(409, "busy", "browser is full"); } };
+  await assert.rejects(steerBrowser.handler({ ...ctx, nas: other } as typeof ctx, { message: "x" }), { type: "busy" });
+  const foreign = { ...nas, steerTask: async () => { throw new HathError(403, "not_your_task", "x"); } };
+  assert.match((await steerTerminal.handler({ ...ctx, nas: foreign } as typeof ctx, { id: "task/terminal/1", message: "x" })).content, /^not_your_task: /);
 });
 
 test("task addresses parse to a kind and an id, and nothing else does", () => {

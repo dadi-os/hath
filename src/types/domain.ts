@@ -11,7 +11,7 @@ export type AgentSession = {
   /** The task's address, such as `task/browser/3`. */
   id: string;
   kind: "browser" | "terminal";
-  status: "working" | "idle" | "asking" | "asleep" | "stopped" | "finished";
+  status: "working" | "idle" | "asking" | "asleep";
   purpose: string;
   /** The page a browser is on, or the directory and files a terminal has touched. */
   current: string;

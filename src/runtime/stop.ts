@@ -22,8 +22,8 @@ export type StopResult = {
 /**
  * stopAgent ends `agentId`'s running loop at once (the model call in flight is cancelled and no
  * further tool call runs), drops every pass already queued for it, ends every helper task it
- * steered that Nas reports working (interrupted, and a terminal task's shell then halted), forgets its steers so the
- * `interrupted` and `stopped` reports that arrive afterwards are dropped, and drops its watch, so nothing already addressed to it
+ * steered that Nas reports working (interrupted; its tab or shell stays open), forgets its steers so the
+ * `interrupted` reports that arrive afterwards are dropped, and drops its watch, so nothing already addressed to it
  * restarts it: only something new does. Its reminders stay as they are.
  */
 export async function stopAgent(deps: StopDeps, agentId: string, by: string): Promise<StopResult> {
@@ -36,12 +36,10 @@ export async function stopAgent(deps: StopDeps, agentId: string, by: string): Pr
   await deps.db.delete(helperSteers).where(eq(helperSteers.agentId, agentId));
   const results = await Promise.allSettled(
     live.map(async (task) => {
-      const address = parseTaskAddress(task);
-      if (address === null) {
+      if (parseTaskAddress(task) === null) {
         throw new Error(`${task} is not a task address`);
       }
-      const interrupted = await deps.nas.interruptTask(task);
-      return address.kind === "terminal" ? deps.nas.haltTask(address.kind, address.id) : interrupted;
+      return deps.nas.interruptTask(task);
     }),
   );
   const stopped: string[] = [];

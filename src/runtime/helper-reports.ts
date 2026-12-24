@@ -1,6 +1,6 @@
 /**
- * Helper reports: what a browser or terminal helper in Nas hands back (done, needs, needs_input,
- * failed, did_not_finish, interrupted, stopped) reaches the agent whose steer it answers, as a message that wakes it
+ * Helper reports: what a browser or terminal helper in Nas hands back (done, needs,
+ * failed, did_not_finish, interrupted) reaches the agent whose steer it answers, as a message that wakes it
  * (see rewake.ts), with links to its detail file and to the files it names, which are already
  * files on the box.
  *
@@ -124,7 +124,7 @@ export class HelperReports {
         { code: "helper_report_orphaned", task: report.task, agent_id: report.agent_id },
         "helper report for an agent that does not exist; dropped",
       );
-    } else if ((report.state === "interrupted" || report.state === "stopped") && !(await this.steered(db, report))) {
+    } else if ((report.state === "interrupted") && !(await this.steered(db, report))) {
       this.deps.log.info({ task: report.task, agent_id: report.agent_id, state: report.state }, "ended helper of a stopped agent; not delivered");
     } else {
       await this.deliver(db, report);
@@ -147,7 +147,7 @@ export class HelperReports {
       await recordActivity(db, { agentId: report.agent_id, ...siteReadRow(report) });
     }
     await rewake(this.deps.deliver, report.agent_id, {
-      content: [`${HEADLINES[report.state]}${stoppedBy(report)} (${report.task}${tabOf(report)}):`, report.text, ...links, ...linkForAnkur(report)].join("\n"),
+      content: [`${HEADLINES[report.state]} (${report.task}${tabOf(report)}):`, report.text, ...links, ...linkForAnkur(report)].join("\n"),
       kind: "helper_result",
     });
     await takeWatch(db, report.agent_id, report.task);
@@ -158,9 +158,7 @@ export class HelperReports {
 /** How a message opens, by what the helper reported. */
 const HEADLINES: Record<HelperReport["state"], string> = {
   done: "Helper finished",
-  needs_input: "Helper needs something from you",
   failed: "Helper failed",
-  stopped: "Helper stopped",
   needs: "Helper needs something from you",
   did_not_finish: "Helper did not finish",
   interrupted: "Helper was interrupted",
@@ -171,15 +169,10 @@ function tabOf(report: HelperReport): string {
   return report.tab === undefined ? "" : `, tab ${report.tab}`;
 }
 
-/** linkForAnkur is, on a `needs` or `needs_input` report, the tab as the link a message to Ankur carries when the step is his, named by the last host it showed or "the terminal"; nothing otherwise. */
+/** linkForAnkur is, on a `needs` report, the tab as the link a message to Ankur carries when the step is his, named by the last host it showed or "the terminal"; nothing otherwise. */
 function linkForAnkur(report: HelperReport): string[] {
-  if ((report.state !== "needs" && report.state !== "needs_input") || report.tab === undefined) {
+  if (report.state !== "needs" || report.tab === undefined) {
     return [];
   }
   return [`If the step is Ankur's, link him the tab: ${tabLink(report.tab, report.hosts.at(-1) ?? (report.kind === "terminal" ? "the terminal" : "the tab"))}`];
-}
-
-/** The stopper a report names, as " (by X)", or nothing when Nas names none: hath never assumes it was Ankur. */
-function stoppedBy(report: HelperReport): string {
-  return report.state === "stopped" && report.stopped_by !== undefined ? ` (by ${report.stopped_by === "ankur" ? "Ankur" : report.stopped_by})` : "";
 }

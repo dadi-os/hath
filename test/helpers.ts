@@ -258,7 +258,6 @@ export function mockNas(opts: {
   tasks: Map<string, HelperTask>;
   startTaskCalls: Array<{ kind: TaskKind; body: TaskRequest }>;
   steerTaskCalls: Array<{ kind: TaskKind; id: string; body: TaskRequest }>;
-  haltTaskCalls: Array<{ kind: TaskKind; id: string }>;
   /** Every `steerBrowser` call. */
   steerBrowserCalls: Array<{ agent_id: string; message: string; tab?: string }>;
   /** The open browser tabs `listBrowserTabs` answers, by agent id; a steer to a tab not listed fails `tab_gone`. */
@@ -292,7 +291,6 @@ export function mockNas(opts: {
   const tasks = new Map<string, HelperTask>();
   const startTaskCalls: Array<{ kind: TaskKind; body: TaskRequest }> = [];
   const steerTaskCalls: Array<{ kind: TaskKind; id: string; body: TaskRequest }> = [];
-  const haltTaskCalls: Array<{ kind: TaskKind; id: string }> = [];
   const steerBrowserCalls: Array<{ agent_id: string; message: string; tab?: string }> = [];
   const browserTabs = new Map<string, BrowserTab[]>();
   const interruptCalls: string[] = [];
@@ -336,7 +334,6 @@ export function mockNas(opts: {
     tasks,
     startTaskCalls,
     steerTaskCalls,
-    haltTaskCalls,
     steerBrowserCalls,
     browserTabs,
     interruptCalls,
@@ -398,17 +395,7 @@ export function mockNas(opts: {
       if (!existing) {
         throw new HathError(404, "not_found", `no ${address}`);
       }
-      const task: HelperTask = { ...existing, status: existing.kind === "browser" ? "finished" : "idle" };
-      tasks.set(task.task, task);
-      return task;
-    },
-    async haltTask(kind, id) {
-      haltTaskCalls.push({ kind, id });
-      const existing = tasks.get(`task/${kind}/${id}`);
-      if (!existing) {
-        throw new HathError(404, "not_found", `no task ${kind}/${id}`);
-      }
-      const task: HelperTask = { ...existing, status: "stopped" };
+      const task: HelperTask = { ...existing, status: "idle" };
       tasks.set(task.task, task);
       return task;
     },

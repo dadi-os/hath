@@ -173,15 +173,13 @@ export async function registerAgents(app: FastifyInstance): Promise<void> {
   app.post("/agents/:id/sessions/:task_id/halt", async (request) => {
     const { id, task_id } = parse(sessionParam, request.params);
     await requireAgent(app.db, id);
-    const [, kind, taskId] = task_id.split("/") as [string, "browser" | "terminal", string];
     const owned = (await app.runtime.sessions.snapshot()).some(
       (task) => task.task === task_id && (task.owner === id || task.steered_by === id),
     );
     if (!owned) {
       throw new HathError(404, "task_not_found", `agent ${id} has no task ${task_id}`);
     }
-    const ended = kind === "browser" ? app.nas.interruptTask(task_id) : app.nas.haltTask(kind, taskId);
-    const halted = await ended.catch((err: unknown) => {
+    const halted = await app.nas.interruptTask(task_id).catch((err: unknown) => {
       if (err instanceof HathError && err.statusCode === 404) {
         throw new HathError(404, "task_not_found", err.message);
       }
