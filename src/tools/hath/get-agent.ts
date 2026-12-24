@@ -93,14 +93,14 @@ export function sectionOf(charter: string, title: string): string {
 }
 
 /**
- * Read any agent: id, charter, icon, parent and retired flag. `section` reads only the part of
+ * Read any agent: id, charter, parent and retired flag. `section` reads only the part of
  * the charter under one heading. Reading yourself returns no charter, which your system
  * prompt already holds.
  */
 export const getAgent = defineTool({
   name: "get_agent",
   description:
-    "Read any agent: id, charter (system prompt), icon, parent, whether it is retired. Pass section, a heading's title from the charter (without the #s; \"Parent > Title\" when two share a title), to read only that part: the heading down to the next of its level, subsections included. Reading yourself returns no charter: it is your system prompt.",
+    "Read any agent: id, charter (system prompt), parent, whether it is retired. Pass section, a heading's title from the charter (without the #s; \"Parent > Title\" when two share a title), to read only that part: the heading down to the next of its level, subsections included. Reading yourself returns no charter: it is your system prompt.",
   input,
   inputSchema: {
     type: "object",
@@ -127,7 +127,6 @@ export const getAgent = defineTool({
         : parsed.section === undefined
           ? { system_prompt: target.systemPrompt }
           : { section: sectionOf(target.systemPrompt, parsed.section) }),
-      icon: target.icon,
       parent_agent_id: target.parentAgentId,
       retired: !target.active,
     });

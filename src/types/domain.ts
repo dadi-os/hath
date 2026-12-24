@@ -1,4 +1,3 @@
-import type { AgentIcon } from "../agent-icon.js";
 /**
  * response: one model call's full output, blocks in provider order (thinking,
  * text, tool_use), logged before its tools run. tool_result: one tool's outcome,
@@ -66,8 +65,6 @@ export type AgentRecord = {
   system_prompt: string;
   /** The agent's directory entry (see runtime/directory.ts); null until it sets one. */
   description: string | null;
-  /** The catalogue key of the icon an agent chose for it (see agent-icon.ts and `GET /icons`). */
-  icon: AgentIcon;
   parent_agent_id: string | null;
   active: boolean;
   /** Whether the agent is running now (in memory: false right after a restart), and what it is waiting on. */

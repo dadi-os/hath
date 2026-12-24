@@ -4,7 +4,6 @@ import type { Config } from "../src/config.js";
 import { loadConfig } from "../src/config.js";
 import { createDb, type Db, type Sql } from "../src/db/client.js";
 import { agents } from "../src/db/schema.js";
-import type { AgentIcon } from "../src/agent-icon.js";
 import type { DwarChatRequest, DwarChatResponse, HelperLogEntry } from "../src/types/domain.js";
 import type { DwarClient, DwarStreamHooks } from "../src/dwar/client.js";
 import { Interrupts } from "../src/runtime/interrupts.js";
@@ -590,8 +589,6 @@ export async function insertAgent(
     name?: string;
     systemPrompt: string;
     parentAgentId?: string | null;
-    /** A catalogue key; tests that do not care about it get the fixture icon "star". */
-    icon?: AgentIcon;
   },
 ): Promise<string> {
   const id = args.id ?? args.name;
@@ -607,7 +604,6 @@ export async function insertAgent(
     id,
     systemPrompt: args.systemPrompt,
     parentAgentId: args.parentAgentId ?? null,
-    icon: args.icon ?? "star",
     active: true,
   });
   return id;

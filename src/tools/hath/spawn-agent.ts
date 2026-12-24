@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { agents } from "../../db/schema.js";
 import { agentIdSchema } from "../../agent-id.js";
-import { AGENT_ICON_GUIDANCE, agentIconInputSchema, agentIconSchema } from "../../agent-icon.js";
 import { DESCRIPTION_TEMPLATE, descriptionSchema } from "../../runtime/directory.js";
 import { defineTool } from "../types.js";
 import { ok, fail, requireAgent, isUniqueViolation } from "../shared.js";
@@ -9,7 +8,6 @@ import { ok, fail, requireAgent, isUniqueViolation } from "../shared.js";
 const input = z.object({
   id: agentIdSchema,
   system_prompt: z.string().min(1),
-  icon: agentIconSchema,
   description: descriptionSchema.optional(),
 });
 
@@ -17,7 +15,7 @@ const input = z.object({
 export const spawnAgent = defineTool({
   name: "spawn_agent",
   description:
-    "Create a new agent as your child (as the router, a root agent) with an id, a charter, an icon and, for a standing agent, a directory description. A worker (one bounded outcome, such as one application) takes no description; its parent retires it when its outcome is final. It holds the tools every agent holds. Returns { agent_id }; fails if the id is taken.",
+    "Create a new agent as your child (as the router, a root agent) with an id, a charter and, for a standing agent, a directory description. A worker (one bounded outcome, such as one application) takes no description; its parent retires it when its outcome is final. It holds the tools every agent holds. Returns { agent_id }; fails if the id is taken.",
   input,
   inputSchema: {
     type: "object",
@@ -32,13 +30,12 @@ export const spawnAgent = defineTool({
         description:
           "The child's charter: its purpose, what it owns, and who it works for and with.",
       },
-      icon: agentIconInputSchema(`The child's icon. ${AGENT_ICON_GUIDANCE}`),
       description: {
         type: "string",
         description: `The child's directory entry, which every agent sees; every standing agent has one. ${DESCRIPTION_TEMPLATE}`,
       },
     },
-    required: ["id", "system_prompt", "icon"],
+    required: ["id", "system_prompt"],
   },
   async handler(ctx, parsed) {
     if (ctx.callerId !== null) {
@@ -49,7 +46,6 @@ export const spawnAgent = defineTool({
         id: parsed.id,
         systemPrompt: parsed.system_prompt,
         description: parsed.description ?? null,
-        icon: parsed.icon,
         parentAgentId: ctx.callerId,
         active: true,
       });
@@ -64,7 +60,6 @@ export const spawnAgent = defineTool({
       agent_id: parsed.id,
       parent_agent_id: ctx.callerId,
       name: parsed.id,
-      icon: parsed.icon,
       at: new Date().toISOString(),
     });
     return ok({ agent_id: parsed.id });

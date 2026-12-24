@@ -515,7 +515,7 @@ test("an agent's tools are the whole registry and the loop tools, with no grants
   }
 });
 
-test("spawn_agent requires system_prompt and a catalogue icon, and the child holds the whole registry", async () => {
+test("spawn_agent requires system_prompt, and the child holds the whole registry", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const managerId = await insertAgent(handle.db, { id: "manager", systemPrompt: "manage children" });
   const runtime = createRuntime({
@@ -530,30 +530,19 @@ test("spawn_agent requires system_prompt and a catalogue icon, and the child hol
     type: "tool_use",
     id: "sp0",
     name: "spawn_agent",
-    input: { id: "no-prompt-child", icon: "flask" },
+    input: { id: "no-prompt-child" },
   });
   assert.equal(missing.isError, true);
-
-  for (const [id, input] of [
-    ["no-icon-child", { id: "no-icon-child", system_prompt: "do one job" }],
-    ["bad-icon-child", { id: "bad-icon-child", system_prompt: "do one job", icon: "graduationcap.fill" }],
-  ] as const) {
-    const refused = await executeTool(runtime.toolContext(managerId), { type: "tool_use", id: `sp-${id}`, name: "spawn_agent", input });
-    assert.equal(refused.isError, true);
-    assert.match(refused.content, /icon must be one of the catalogue keys: briefcase, building/);
-    assert.equal((await handle.db.select().from(agents).where(eq(agents.id, id))).length, 0);
-  }
 
   const spawned = await executeTool(runtime.toolContext(managerId), {
     type: "tool_use",
     id: "sp1",
     name: "spawn_agent",
-    input: { id: "fresh-child", system_prompt: "do one job", icon: "flask" },
+    input: { id: "fresh-child", system_prompt: "do one job" },
   });
   assert.equal(spawned.isError, false);
   const childId = JSON.parse(spawned.content).agent_id as string;
   const [child] = await handle.db.select().from(agents).where(eq(agents.id, childId));
-  assert.equal(child?.icon, "flask");
   const childCtx = await assembleContext({ db: handle.db, serviceRoot: config.serviceRoot, agentId: childId });
   assert.deepEqual(
     childCtx.tools.map((tool) => tool.name),

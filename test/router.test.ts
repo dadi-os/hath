@@ -75,7 +75,7 @@ type RoutedBody = {
 test("POST /router spawns a root, sends as Ankur, and returns what it sent", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   const dwar = scripted([
-    toolUse("spawn_agent", { id: "escape-room-booking", system_prompt: "Own the escape room booking.", icon: "calendar" }, "c1"),
+    toolUse("spawn_agent", { id: "escape-room-booking", system_prompt: "Own the escape room booking." }, "c1"),
     toolUse("send_message", { to_agent_id: "escape-room-booking", content: "Check I can afford the escape room tomorrow, then book it." }, "c3"),
   ]);
   const { app, runtime } = await appWith(dwar);
@@ -96,7 +96,6 @@ test("POST /router spawns a root, sends as Ankur, and returns what it sent", asy
 
   const [agent] = await handle.db.select().from(agents).where(eq(agents.id, "escape-room-booking"));
   assert.equal(agent?.parentAgentId, null);
-  assert.equal(agent?.icon, "calendar");
 
   const delivered = runtime.transcript.inboundAfter("escape-room-booking", 0);
   assert.equal(delivered.length, 1);

@@ -33,7 +33,7 @@ async function presences(app: Awaited<ReturnType<typeof appWith>>["app"]): Promi
 test("GET /agents carries presence: waiting with helper hosts, idle otherwise", async () => {
   await resetRuntime(handle.sql, handle.db, config);
   for (const id of ["asks-ankur", "settled", "blocked-one", "waits", "rests"]) {
-    await insertAgent(handle.db, { id, systemPrompt: id, icon: "star" });
+    await insertAgent(handle.db, { id, systemPrompt: id });
   }
   await handle.db.insert(watches).values({
     agentId: "waits",
@@ -76,7 +76,7 @@ test("GET /agents carries presence: waiting with helper hosts, idle otherwise", 
 
 test("a running agent is working with its step in flight, and agent_presence follows it", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  await insertAgent(handle.db, { id: "busy-reader", systemPrompt: "reads", icon: "book" });
+  await insertAgent(handle.db, { id: "busy-reader", systemPrompt: "reads" });
   let release: (response: DwarChatResponse) => void = () => undefined;
   let calls = 0;
   const dwar = mockDwar({
@@ -120,7 +120,7 @@ test("a running agent is working with its step in flight, and agent_presence fol
 
 test("a step's streamed thinking goes out as agent_thought and reads whole from the thread's running block, and the response row is written whole as before", async () => {
   await resetRuntime(handle.sql, handle.db, config);
-  await insertAgent(handle.db, { id: "thinker", systemPrompt: "thinks", icon: "brain" });
+  await insertAgent(handle.db, { id: "thinker", systemPrompt: "thinks" });
   type Page = { items: Array<{ type: string; running?: boolean; in_flight?: { step: number; thinking: string; started_at: string } | null }> };
   const running = (page: Page | undefined) => page?.items.find((item) => item.type === "work" && item.running === true);
   let midStep: Page | undefined;

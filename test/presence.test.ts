@@ -169,7 +169,7 @@ test("the presence feed coalesces touches, follows the runtime events, and sends
 
   bus.emit({ type: "schedules_changed", at: at.toISOString() });
   feed.close();
-  bus.emit({ type: "agent_modified", agent_id: "a", name: "a", active: true, icon: "brain", at: at.toISOString() });
+  bus.emit({ type: "agent_modified", agent_id: "a", name: "a", active: true, at: at.toISOString() });
   await tick(60);
   assert.deepEqual(loads, ["a"]);
 });

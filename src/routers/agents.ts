@@ -10,7 +10,6 @@ import type { AgentRow, WatchRow } from "../db/schema.js";
 import type { HelperTask } from "../nas/client.js";
 import { requireAgent } from "../runtime/tools.js";
 import { HathError } from "../errors.js";
-import { AGENT_ICON_CATALOGUE_VERSION, AGENT_ICONS } from "../agent-icon.js";
 import { toAgentRecord, toLogRecord } from "../serialize.js";
 import type { Db } from "../db/client.js";
 import { toAgentSession } from "../runtime/sessions.js";
@@ -71,9 +70,8 @@ async function agentDetail(app: FastifyInstance, agentRow: AgentRow) {
   };
 }
 
-/** Register agent list/detail/log routes and the icon catalogue. */
+/** Register agent list/detail/log routes. */
 export async function registerAgents(app: FastifyInstance): Promise<void> {
-  app.get("/icons", async () => ({ version: AGENT_ICON_CATALOGUE_VERSION, icons: AGENT_ICONS }));
 
   app.get("/agents", async () => {
     const rows = await app.db.select().from(agents);

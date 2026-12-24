@@ -302,6 +302,13 @@
       "when": 1797000000000,
       "tag": "0042_message_kinds",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797100000000,
+      "tag": "0043_drop_agent_icon",
+      "breakpoints": true
     }
   ]
 }

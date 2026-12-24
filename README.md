@@ -15,7 +15,7 @@ Agent runtime for dadi. It owns agent identity, the threads, each agent's loop a
 ```
 hath/
   src/
-    app.ts, config.ts, logging.ts, errors.ts, constants.ts, agent-icon.ts (the icon catalogue), timeline.ts (the thread's history: unit keys, cursors and work blocks; its reads are `db/timeline.ts`)
+    app.ts, config.ts, logging.ts, errors.ts, constants.ts, timeline.ts (the thread's history: unit keys, cursors and work blocks; its reads are `db/timeline.ts`)
     db/           Drizzle, migrate, messages, agent logs
     dwar/         Dwar axios client
     yaad/         Yaad axios client
@@ -76,7 +76,7 @@ HTTP errors: `{ "error": { "type": "<code>", "message": "..." } }`. Shared codes
 
 ## Agents
 
-Every `agents` row is an agent. The router is not a row — it is `POST /router`. Agent primary keys are immutable lowercase kebab-case ids (`browser-manager`); there is no separate name column. API responses still expose `name` as an alias of `id` for desktop/roster compat. Every agent has an `icon`, a key of the fixed catalogue in `src/agent-icon.ts` (`GET /icons`), chosen by an agent and never by Ankur: its creator passes it to `spawn_agent` (required; a key outside the catalogue is a tool error naming every valid key), and the agent or its parent changes it with `modify_agent_prompt`. Clients map every key to their own glyphs. `icon` is null only on agents made before icons (see Agent icons below). Root agents have `parent_agent_id` null: they are the router's children. Nested workers point at a real parent. `GET /agents` includes ephemeral `running` (whether the agent has work in progress, and what it waits on) and `sessions` (Nas browsers and terminals the agent recently drove). Spawn/list do not attach; worker tools that take `browser_id` or `terminal_id` do. Both maps die with the process.
+Every `agents` row is an agent. The router is not a row — it is `POST /router`. Agent primary keys are immutable lowercase kebab-case ids (`browser-manager`); there is no separate name column. API responses still expose `name` as an alias of `id` for desktop/roster compat. Root agents have `parent_agent_id` null: they are the router's children. Nested workers point at a real parent. `GET /agents` includes ephemeral `running` (whether the agent has work in progress, and what it waits on) and `sessions` (Nas browsers and terminals the agent recently drove). Spawn/list do not attach; worker tools that take `browser_id` or `terminal_id` do. Both maps die with the process.
 
 ### Presence
 
@@ -220,11 +220,11 @@ Hath keeps the reverse-RPC gateway for the apps (`DeviceGateway`): presence hear
 
 | tool | notes |
 | --- | --- |
-| `spawn_agent` | create a child (a root when the router calls it) with its required `icon`; makes an agent a manager |
+| `spawn_agent` | create a child (a root when the router calls it); makes an agent a manager |
 | `send_message` | `{to, content}`; `to` is `"ankur"` or an agent id (see One send path) |
 | `manage_agent` | retire yourself or a direct child, or reactivate a retired direct child (immutable ids) |
-| `modify_agent_prompt` | exact-match `old_string` → `new_string` edits to your own or a direct child's prompt, its `description` and its `icon`; all apply or none (times live in reminders, not prompts, by convention only) |
-| `get_agent` | id, system prompt, icon, parent and active flag of any agent; `section` (a charter heading's title) returns only that heading down to the next of its level, subsections included, as `section` (`404 section_not_found` names the headings, `404` says when a charter has no ATX headings, `409 section_ambiguous` names repeated titles by path and line and `Parent > Title` picks one; fences, closing #s and indented code follow CommonMark). Reading yourself returns no charter, which your system prompt holds |
+| `modify_agent_prompt` | exact-match `old_string` → `new_string` edits to your own or a direct child's prompt and its `description`; all apply or none (times live in reminders, not prompts, by convention only) |
+| `get_agent` | id, system prompt, parent and active flag of any agent; `section` (a charter heading's title) returns only that heading down to the next of its level, subsections included, as `section` (`404 section_not_found` names the headings, `404` says when a charter has no ATX headings, `409 section_ambiguous` names repeated titles by path and line and `Parent > Title` picks one; fences, closing #s and indented code follow CommonMark). Reading yourself returns no charter, which your system prompt holds |
 | `get_logs` | activity (`response` / `tool_result`) for self or a direct child (any named agent for the router, which never reads its own) |
 | `get_messages` | message history for self or a direct child, newest first: `with` (an agent id or `ankur`), `search`, `since`, `before`, `limit` (max 100), `next_before`; the router names the agent and alone may add utterances (`include_utterances`) |
 | `set_reminder` | set a reminder of your own, once (`in`, `at`) or on a cadence (`every`), or change the one its `id` names (a `title` only names it); see [docs/reminders-api.md](docs/reminders-api.md) |
@@ -232,11 +232,6 @@ Hath keeps the reverse-RPC gateway for the apps (`DeviceGateway`): presence hear
 | `cancel_reminder` | `{id}`: end one of your own reminders |
 | `my_activity` | `{kind?, host?, since?, agent_id?}`: what an agent did, newest first, from hath's activity record |
 
-## Agent icons
-
-`src/agent-icon.ts` holds the catalogue (`AGENT_ICONS`, version `AGENT_ICON_CATALOGUE_VERSION`), served as `GET /icons` `{ version, icons }`. Keys are client-agnostic names (`graduation-cap`, `dollar`), only ever added, and a new key ships to Thaali and Khisso (whose tests cover every key) before it ships here with a version bump. The contract is `planner-ui-2026-11-15/agent-presence-contract.md` in the workspace.
-
-Every agent has an icon, required and never defaulted: `agents.icon` is NOT NULL (migrations `0033_agent_icon` added it, `0034_agent_icon_not_null` made it required), `spawn_agent` takes one, and a row without one is refused by the database. Migration 0034 fails the boot with a message naming the agents if any row still has no icon; it never fills one in, so set those by hand and boot again.
 
 ## Persistence
 
@@ -263,8 +258,7 @@ Migration `0039_drop_runs` removed runs: the `runs` table and `run_id` on `messa
 | `GET` | `/agents/:id/thread` | the agent's history: its messages with Ankur and, between them, its work as "worked for" blocks with their entries (turns, arrivals, failures) inline; `?limit` (default 100, max 500) units per page, newest first, `before` the opaque `next_before` of the page after: `{ items, next_before }`. Contract and grouping rules: [docs/thread-api.md](docs/thread-api.md). `422 invalid_cursor` |
 | `POST` | `/agents/:id/read` | `{ seq }`: Ankur has read the thread through `seq`; the mark only moves forward, `seq` past the newest message is `422`; returns `{ agent_id, read_seq, unread }` and emits SSE `thread_read` so every device clears it |
 | `GET` | `/events` | SSE live events; no replay. `schedules_changed` fires when a reminder is set, changed, cancelled or fired, and names no schedule: clients refetch the lists they show; `sessions_changed` fires when a helper task is steered, reports, or Nas says its task list changed (the `sessions` on `GET /agents`); `message {agent_id, from_agent_id, to_agent_id, content, seq, kind?, at}` (`kind` on every kind but `message`); `work_changed {agent_id, at}`: the agent's work changed, so clients refetch the thread's newest page (at most once a second per agent while it works, and at once when it goes idle; see docs/thread-api.md); `agent_presence {agent_id, presence, at}` sends an agent's changed presence (see Presence); `agent_thought {agent_id, step, text, thinking, seq, reset?, at}` carries a running model call's summarized thinking (see The agent loop) |
-| `GET` | `/icons` | `{ version, icons }`: the icon catalogue, in order (see Agent icons) |
-| `GET` | `/agents` | all agents (each with `icon` and `presence`) + `running` (`working`: whether it has work in progress; `waiting_on`: `{targets, since, wakes_by}` or null) + `sessions` (Nas helper tasks) |
+| `GET` | `/agents` | all agents (each with `presence`) + `running` (`working`: whether it has work in progress; `waiting_on`: `{targets, since, wakes_by}` or null) + `sessions` (Nas helper tasks) |
 | `GET` | `/agents/:id` | agent and children |
 | `POST` | `/agents/:id/stop` | Ankur's stop of the agent (see Stop): returns `{ stopped_tasks: string[], halt_failed: { task: string, error: string }[] }` and emits `sessions_changed` |
 | `GET` | `/agents/:id/logs` | per-agent activity (`response` / `tool_result` rows; `event`, `limit`) |

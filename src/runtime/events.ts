@@ -3,7 +3,6 @@
  * A listener that throws is logged and skipped, so a broken subscriber cannot take down an agent's work.
  */
 
-import type { AgentIcon } from "../agent-icon.js";
 import type { AgentPresence, MessageKind } from "../types/domain.js";
 import type { RuntimeLog } from "./engine.js";
 
@@ -73,8 +72,6 @@ export type RuntimeEvent =
       agent_id: string;
       parent_agent_id: string | null;
       name: string;
-      /** The icon its creator chose (see agent-icon.ts). */
-      icon: AgentIcon;
       at: string;
     }
   | {
@@ -82,8 +79,6 @@ export type RuntimeEvent =
       agent_id: string;
       name: string;
       active: boolean;
-      /** Its icon after the change. */
-      icon: AgentIcon;
       at: string;
     }
   | {
