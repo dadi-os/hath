@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentLink, boxLink, inboxFolder, tabId, tabLink } from "../src/runtime/box-link.js";
+import { agentLink, fileLink, inboxFolder, linkedPath, tabId, tabLink } from "../src/runtime/file-link.js";
 
-test("boxLink encodes each segment as the clients do, and escapes brackets in the name", () => {
-  assert.equal(boxLink("/var/home/dadi/School/hw3.pdf"), "[hw3.pdf](box:///var/home/dadi/School/hw3.pdf)");
+test("fileLink encodes each segment as the clients do, and escapes brackets in the name", () => {
+  assert.equal(fileLink("/var/home/dadi/School/hw3.pdf"), "[hw3.pdf](file:///var/home/dadi/School/hw3.pdf)");
   assert.equal(
-    boxLink("/var/home/dadi/Inbox/2026-11/Résumé (final) [v2] 100%.pdf"),
-    "[Résumé (final) \\[v2\\] 100%.pdf](box:///var/home/dadi/Inbox/2026-11/R%C3%A9sum%C3%A9%20%28final%29%20%5Bv2%5D%20100%25.pdf)",
+    fileLink("/var/home/dadi/Inbox/2026-11/Résumé (final) [v2] 100%.pdf"),
+    "[Résumé (final) \\[v2\\] 100%.pdf](file:///var/home/dadi/Inbox/2026-11/R%C3%A9sum%C3%A9%20%28final%29%20%5Bv2%5D%20100%25.pdf)",
   );
-  assert.equal(boxLink("/a/it's!~*.txt"), "[it's!~*.txt](box:///a/it's!~*.txt)");
+  assert.equal(fileLink("/a/it's!~*.txt"), "[it's!~*.txt](file:///a/it's!~*.txt)");
 });
 
 test("the Inbox folder is the month of the date, zero-padded", () => {
@@ -40,4 +40,10 @@ test("tabId takes a bare id or a tab:// link target, and refuses anything else",
   for (const bad of ["", "tab://", "tab://a/b", "folder://f-1", "https://x.test/", "a b", "tab://%zz"]) {
     assert.throws(() => tabId(bad), { type: "invalid_tab" }, bad);
   }
+});
+
+test("linkedPath decodes a file:// link to the path it names and leaves a plain path alone", () => {
+  assert.equal(linkedPath("file:///var/home/dadi/Inbox/R%C3%A9sum%C3%A9%20%28v2%29.pdf"), "/var/home/dadi/Inbox/Résumé (v2).pdf");
+  assert.equal(linkedPath("/var/home/dadi/a.txt"), "/var/home/dadi/a.txt");
+  assert.throws(() => linkedPath("file:///a/%E0%A4%A"), { type: "invalid_file_link" });
 });

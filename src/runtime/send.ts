@@ -25,7 +25,7 @@ const sendInput = z
 export const sendTool: DwarTool = {
   name: SEND_MESSAGE,
   description:
-    'Send a message to Ankur (to: "ankur") or to another agent (to: its kebab-case id). It is delivered when the call returns and wakes the recipient; a reply reaches you as a new message. A file travels as a link in content, [name](box:///absolute/path), never pasted contents. A message to an agent over 4,000 characters is refused: send the long part as a file link. A turn of only sends and steers ends your work by itself, with no yield. Message only to deliver a result, a question only the recipient can answer, or a wall; report to whoever asked you. Carry his words in the message when you hand down work that rests on them.',
+    'Send a message to Ankur (to: "ankur") or to another agent (to: its kebab-case id). It is delivered when the call returns and wakes the recipient; a reply reaches you as a new message. A file travels as a link in content, [name](file:///absolute/path), never pasted contents. A message to an agent over 4,000 characters is refused: send the long part as a file link. A turn of only sends and steers ends your work by itself, with no yield. Message only to deliver a result, a question only the recipient can answer, or a wall; report to whoever asked you. Carry his words in the message when you hand down work that rests on them.',
   input_schema: {
     type: "object",
     properties: {

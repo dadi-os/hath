@@ -30,7 +30,7 @@ const routerSendInput = z
 export const routerSendMessageTool: DwarTool = {
   name: SEND_MESSAGE,
   description:
-    "Send a message to an agent as Ankur. It lands in that agent's thread from him and wakes it; a retired agent cannot be messaged. Write it in his first person. A file Ankur sent arrives as a [name](box://path) link in his message: put that link in the content to hand it on, never its contents. Does not end your turn — call yield when you are done.",
+    "Send a message to an agent as Ankur. It lands in that agent's thread from him and wakes it; a retired agent cannot be messaged. Write it in his first person. A file Ankur sent arrives as a [name](file://path) link in his message: put that link in the content to hand it on, never its contents. Does not end your turn — call yield when you are done.",
   input_schema: {
     type: "object",
     additionalProperties: false,

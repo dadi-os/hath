@@ -8,7 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { parse, postRouterBody } from "./schemas.js";
 
 /**
- * Register the router endpoints. A file Ankur sends is a `box://` link in his text; the
+ * Register the router endpoints. A file Ankur sends is a `file://` link in his text; the
  * router hands it on by putting the link in its message. The router routes one utterance at a
  * time: from the moment one is accepted `GET /router` says `routing`, so a device that connects
  * meanwhile shows it, and another `POST /router` is refused with `409 router_busy`; the check and

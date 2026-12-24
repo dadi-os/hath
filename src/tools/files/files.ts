@@ -9,6 +9,7 @@ import { extname } from "node:path";
 import { z } from "zod";
 import { HathError } from "../../errors.js";
 import { pdfTextPath } from "../../runtime/files.js";
+import { linkedPath } from "../../runtime/file-link.js";
 import { nasToolCall } from "../nas/call.js";
 import { fail, ok, type ToolContext, type ToolExecResult } from "../shared.js";
 import { defineTool } from "../types.js";
@@ -42,7 +43,17 @@ const absolutePath = z.string().refine((path) => path.startsWith("/"), "path mus
 
 const readInput = z
   .object({
-    path: absolutePath,
+    path: z
+      .string()
+      .transform((target, ctx) => {
+        try {
+          return linkedPath(target);
+        } catch {
+          ctx.addIssue({ code: "custom", message: "invalid_file_link: path is not a decodable file:// link" });
+          return z.NEVER;
+        }
+      })
+      .pipe(absolutePath),
     offset: z.number().int().min(0).optional(),
     limit: z.number().int().min(1).max(MAX_PAGE_CHARS).optional(),
     pattern: z.string().min(1).optional(),
@@ -52,14 +63,14 @@ const readInput = z
 /** Open a file on the box. */
 export const readFile = defineTool({
   name: READ_FILE,
-  description: `Read a file on the box by its absolute path: text, a PDF as text, or an image, shown to you directly. It opens files you find, files helpers wrote, files a message links (box:///path is the path) and a tool result too large for the prompt (its receipt shows the path). Text and PDFs return ${DEFAULT_PAGE_CHARS} characters from offset (or limit, up to ${MAX_PAGE_CHARS}), the total length and next_offset while more remains. With pattern (a JavaScript regular expression, always case-insensitive; no (?i) flag) it returns the matching lines with line numbers instead. Read what you need, not the whole file. Files over 10 MB and binary files other than PDFs and images are refused.`,
+  description: `Read a file on the box by its absolute path: text, a PDF as text, or an image, shown to you directly. It opens files you find, files helpers wrote, files a message links (a file:///path link names the path, and path takes the link as it is) and a tool result too large for the prompt (its receipt shows the path). Text and PDFs return ${DEFAULT_PAGE_CHARS} characters from offset (or limit, up to ${MAX_PAGE_CHARS}), the total length and next_offset while more remains. With pattern (a JavaScript regular expression, always case-insensitive; no (?i) flag) it returns the matching lines with line numbers instead. Read what you need, not the whole file. Files over 10 MB and binary files other than PDFs and images are refused.`,
   input: readInput,
   inputSchema: {
     type: "object",
     additionalProperties: false,
     required: ["path"],
     properties: {
-      path: { type: "string", description: "Absolute path of the file" },
+      path: { type: "string", description: "Absolute path of the file, or its file:// link" },
       offset: { type: "integer", minimum: 0, description: "Character to start at (default 0)" },
       limit: { type: "integer", minimum: 1, maximum: MAX_PAGE_CHARS, description: `Characters to return (default ${DEFAULT_PAGE_CHARS})` },
       pattern: { type: "string", description: "Case-insensitive regular expression: return only the matching lines, numbered" },

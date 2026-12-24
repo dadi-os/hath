@@ -1,6 +1,6 @@
 /**
- * The link a message uses to point at a file or folder on the box: `[name](box://<absolute path>)`.
- * The encoding matches the clients' (Thaali `boxLink.ts`): each path segment is percent-encoded,
+ * The link a message uses to point at a file or folder on the box: `[name](file://<absolute path>)`.
+ * The encoding matches the clients' (Thaali `fileLink.ts`): each path segment is percent-encoded,
  * parentheses included, which would end a Markdown link early.
  */
 
@@ -19,10 +19,22 @@ function encodeSegment(segment: string): string {
   return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
-/** boxLink is the Markdown link to the file at absolute `path`: its name as the text (brackets escaped) and its `box://` target. */
-export function boxLink(path: string): string {
+/** fileLink is the Markdown link to the file at absolute `path`: its name as the text (brackets escaped) and its `file://` target. */
+export function fileLink(path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1).replace(/[\\[\]]/g, "\\$&");
-  return `[${name}](box://${path.split("/").map(encodeSegment).join("/")})`;
+  return `[${name}](file://${path.split("/").map(encodeSegment).join("/")})`;
+}
+
+/** linkedPath is the absolute path `target` names: a `file://` link target decoded, or `target` itself when it is not one; a target that does not decode is an `invalid_file_link` error. */
+export function linkedPath(target: string): string {
+  if (!target.startsWith("file://")) {
+    return target;
+  }
+  try {
+    return decodeURIComponent(target.slice("file://".length));
+  } catch {
+    throw new HathError(422, "invalid_file_link", `${JSON.stringify(target)} is not a file:// link`);
+  }
 }
 
 /** linkText is `name` as link text, brackets escaped. */

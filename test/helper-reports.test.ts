@@ -152,7 +152,7 @@ test("a report's files arrive as links in its text, and none is copied", async (
   await runtime.waitUntilIdle();
 
   const arrival = reports(runtime)[0]!;
-  assert.ok(arrival.content.endsWith("\n[receipt.pdf](box:///var/home/dadi/Inbox/Downloads/receipt.pdf)\n[gone.pdf](box:///var/home/dadi/Inbox/Downloads/gone.pdf)"));
+  assert.ok(arrival.content.endsWith("\n[receipt.pdf](file:///var/home/dadi/Inbox/Downloads/receipt.pdf)\n[gone.pdf](file:///var/home/dadi/Inbox/Downloads/gone.pdf)"));
   assert.equal(nas.readFileBytesCalls.length, 0);
   assert.equal(nas.writeFileCalls.length, 0);
 });
@@ -174,7 +174,7 @@ test("a report's detail file is linked ahead of its files, and its text stays wh
   assert.ok(arrival.content.includes(long), "the answer and its Not read line are never cut");
   assert.ok(
     arrival.content.endsWith(
-      "\n[detail-1.txt](box:///var/lib/dadi/.cache/dadi-helpers/task-browser-1/detail-1.txt)\n[receipt.pdf](box:///var/home/dadi/Inbox/Downloads/receipt.pdf)",
+      "\n[detail-1.txt](file:///var/lib/dadi/.cache/dadi-helpers/task-browser-1/detail-1.txt)\n[receipt.pdf](file:///var/home/dadi/Inbox/Downloads/receipt.pdf)",
     ),
   );
 });

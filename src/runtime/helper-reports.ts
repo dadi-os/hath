@@ -16,7 +16,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { agents, deliveredReports, helperSteers } from "../db/schema.js";
 import type { HelperReport, NasClient } from "../nas/client.js";
-import { boxLink, tabLink } from "./box-link.js";
+import { fileLink, tabLink } from "./file-link.js";
 import type { DeliverDeps } from "./deliver.js";
 import { recordActivity, siteReadRow } from "./activity.js";
 import { rewake } from "./rewake.js";
@@ -142,7 +142,7 @@ export class HelperReports {
   }
 
   private async deliver(db: Db, report: HelperReport): Promise<void> {
-    const links = (report.detail === "" ? report.files : [report.detail, ...report.files]).map(boxLink);
+    const links = (report.detail === "" ? report.files : [report.detail, ...report.files]).map(fileLink);
     if (report.task.startsWith("task/browser/")) {
       await recordActivity(db, { agentId: report.agent_id, ...siteReadRow(report) });
     }

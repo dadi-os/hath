@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 import { loadConfig } from "../src/config.js";
 import { createNasClient, type NasClient } from "../src/nas/client.js";
-import { BOX_HOME, inboxFolder } from "../src/runtime/box-link.js";
+import { BOX_HOME, inboxFolder } from "../src/runtime/file-link.js";
 import { safeName } from "../src/runtime/files.js";
 
 /** Largest file the move reads in one piece. */

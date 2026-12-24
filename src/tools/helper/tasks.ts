@@ -10,7 +10,7 @@ import { defineTool } from "../types.js";
 import { recordActivity } from "../../runtime/activity.js";
 import { helperSteers } from "../../db/schema.js";
 import type { Db } from "../../db/client.js";
-import { tabId } from "../../runtime/box-link.js";
+import { tabId } from "../../runtime/file-link.js";
 import { fail, failWithoutAgentIdentity, ok, type ToolContext } from "../shared.js";
 
 /** The kinds of task address: a browser run is atomic and has no stop, interrupt aside, so the agent-facing tools list and stop terminals only. */

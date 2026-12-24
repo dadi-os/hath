@@ -89,7 +89,7 @@ export function requireWithinAgentMessageLimit(toAgentId: string | null, content
   throw new HathError(
     422,
     "message_too_long",
-    `Not sent: this message to ${toAgentId} is ${content.length} characters; agent-to-agent messages stop at ${AGENT_MESSAGE_MAX_CHARS}. Save the long detail as a file in the folder it is about and send a short message with its link, [name](box:///absolute/path).`,
+    `Not sent: this message to ${toAgentId} is ${content.length} characters; agent-to-agent messages stop at ${AGENT_MESSAGE_MAX_CHARS}. Save the long detail as a file in the folder it is about and send a short message with its link, [name](file:///absolute/path).`,
   );
 }
 

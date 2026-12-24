@@ -32,7 +32,7 @@ function arg(input: Input, key: string): string | undefined {
   return line.length > ACTIVITY_VALUE_CHARS ? `${line.slice(0, ACTIVITY_VALUE_CHARS - 1)}…` : line;
 }
 
-/** The last segment of a path or `box://` link, percent-decoded where it is encoded. */
+/** The last segment of a path or `file://` link, percent-decoded where it is encoded. */
 function fileName(input: Input): string {
   const path = typeof input.path === "string" ? input.path : "";
   const last = path.replace(/\/+$/, "").split("/").at(-1) ?? "";

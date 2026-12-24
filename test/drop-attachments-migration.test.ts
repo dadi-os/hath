@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
-import { boxLink } from "../src/runtime/box-link.js";
+import { fileLink } from "../src/runtime/file-link.js";
 import { openTestDb } from "./helpers.js";
 
 const handle = await openTestDb();
@@ -75,7 +75,7 @@ test("the SQL encoding is the one the runtime and the clients write", async () =
   const path = "/var/home/dadi/Inbox/2026-11/Résumé (final) [v2] 100%.pdf";
   const filename = "Résumé (final) [v2] 100%.pdf";
   const result = await migrate({ m1: "" }, [{ message: "m1", position: 0, filename, path }]);
-  assert.equal(result.m1, boxLink(path));
+  assert.equal(result.m1, fileLink(path));
 });
 
 test("a message's file that is not in the Inbox yet stops the migration before anything changes", async () => {

@@ -1,5 +1,5 @@
 /**
- * `POST /messages` — deliver a user message. A file goes in its content as a `box://` link.
+ * `POST /messages` — deliver a user message. A file goes in its content as a `file://` link.
  * `GET /threads` — human↔agent summaries. */
 
 import type { FastifyInstance } from "fastify";
