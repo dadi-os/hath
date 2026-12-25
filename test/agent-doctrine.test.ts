@@ -60,7 +60,7 @@ test("the shared doctrine tells file, tab and website links apart, each as a nam
   for (const phrase of ["**A file or folder on the box**", "**A tab you or your helper have open**", "**A person to talk to**", "**A website that is none of your tabs**", "never a bare path, a bare URL, or a URL as its own text", "never stands in for the tab", "%20"]) {
     assert.ok(links.includes(phrase), phrase);
   }
-  assert.match(links, /\[[^\]]+\]\(file:\/\/\/var\/home\/dadi\/[^\s)]+\)/, "a box link example with an encoded absolute path");
+  assert.match(links, /\[[^\]]+\]\(file:\/\/\/var\/home\/ankur\/[^\s)]+\)/, "a box link example with an encoded absolute path");
   assert.match(links, /\[[^\]]+\]\(tab:\/\/t-[0-9a-f]+\)/, "a tab link example");
   assert.match(links, /\[[^\]]+\]\(agent:\/\/[^\s)]+\)/, "an agent link example");
   assert.match(links, /\[[^\]]+\]\(https:\/\/[^\s)]+\)/, "a website link example");
