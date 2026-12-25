@@ -10,7 +10,7 @@ after(async () => {
   await handle.close();
 });
 
-const OLD = "/var/home/dadi/.dadi/attachments";
+const OLD = "/var/lib/dadi-agent/.dadi/attachments";
 
 type Seed = { id: string; message: string; filename: string; path: string | null; text?: string; data?: Buffer };
 type Sql = Parameters<typeof moveAttachmentsToInbox>[0];
@@ -57,7 +57,7 @@ async function paths(sql: Sql): Promise<Record<string, string | null>> {
 test("files and stored bytes are copied to the Inbox of their message's month, never over a file, and the rows follow", async () => {
   const nas = mockNas();
   nas.files.set(`${OLD}/a1/cv.pdf`, Buffer.from("cv bytes"));
-  nas.files.set("/var/home/dadi/Inbox/2026-09/cv.pdf", Buffer.from("different"));
+  nas.files.set("/var/home/ankur/Inbox/2026-09/cv.pdf", Buffer.from("different"));
   const log: string[] = [];
   await withAttachments(
     { m1: new Date(2026, 8, 3), m2: new Date(2026, 9, 5) },
@@ -69,15 +69,15 @@ test("files and stored bytes are copied to the Inbox of their message's month, n
     async (sql) => {
       assert.deepEqual(await moveAttachmentsToInbox(sql, nas, (line) => log.push(line)), { copied: 3, alreadyInInbox: 0 });
       assert.deepEqual(await paths(sql), {
-        a1: "/var/home/dadi/Inbox/2026-09/cv (2).pdf",
-        a2: "/var/home/dadi/Inbox/2026-10/old.txt",
-        a3: "/var/home/dadi/Inbox/2026-10/pic.png",
+        a1: "/var/home/ankur/Inbox/2026-09/cv (2).pdf",
+        a2: "/var/home/ankur/Inbox/2026-10/old.txt",
+        a3: "/var/home/ankur/Inbox/2026-10/pic.png",
       });
     },
   );
-  assert.equal(nas.files.get("/var/home/dadi/Inbox/2026-09/cv.pdf")?.toString(), "different");
-  assert.equal(nas.files.get("/var/home/dadi/Inbox/2026-09/cv (2).pdf")?.toString(), "cv bytes");
-  assert.equal(nas.files.get("/var/home/dadi/Inbox/2026-10/old.txt")?.toString(), "from the database");
+  assert.equal(nas.files.get("/var/home/ankur/Inbox/2026-09/cv.pdf")?.toString(), "different");
+  assert.equal(nas.files.get("/var/home/ankur/Inbox/2026-09/cv (2).pdf")?.toString(), "cv bytes");
+  assert.equal(nas.files.get("/var/home/ankur/Inbox/2026-10/old.txt")?.toString(), "from the database");
   assert.equal(nas.files.get(`${OLD}/a1/cv.pdf`)?.toString(), "cv bytes", "the original stays");
   assert.equal(log.length, 3);
 });
@@ -94,8 +94,8 @@ test("rows sharing a file copy it once, and a rerun leaves moved rows alone", as
     async (sql) => {
       assert.deepEqual(await moveAttachmentsToInbox(sql, nas, () => {}), { copied: 1, alreadyInInbox: 0 });
       assert.deepEqual(await paths(sql), {
-        a1: "/var/home/dadi/Inbox/2026-10/x.txt",
-        a2: "/var/home/dadi/Inbox/2026-10/x.txt",
+        a1: "/var/home/ankur/Inbox/2026-10/x.txt",
+        a2: "/var/home/ankur/Inbox/2026-10/x.txt",
       });
       assert.deepEqual(await moveAttachmentsToInbox(sql, nas, () => {}), { copied: 0, alreadyInInbox: 2 });
       assert.equal(nas.uploadFileCalls.length, 1);

@@ -107,7 +107,7 @@ test("a running agent is working with its step in flight, and agent_presence fol
 
   release({
     provider: "anthropic",
-    content: [{ type: "tool_use", id: "r1", name: "read_file", input: { path: "/var/home/dadi/notes.md" } }],
+    content: [{ type: "tool_use", id: "r1", name: "read_file", input: { path: "/var/home/ankur/notes.md" } }],
     stop_reason: "tool_use",
     usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
   });

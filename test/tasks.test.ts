@@ -60,10 +60,10 @@ test("steer_browser with no message lists the agent's open tabs, and a tab witho
 test("steer_terminal passes its workdir to Nas as the starting directory", async () => {
   const nas = mockNas();
   const { ctx } = ctxFor(nas);
-  await steerTerminal.handler(ctx, { message: "run the tests", workdir: "/var/home/dadi/repo" });
+  await steerTerminal.handler(ctx, { message: "run the tests", workdir: "/var/home/ankur/repo" });
   assert.deepEqual(nas.startTaskCalls[0], {
     kind: "terminal",
-    body: { agent_id: "networking-specialist", message: "run the tests", cwd: "/var/home/dadi/repo" },
+    body: { agent_id: "networking-specialist", message: "run the tests", cwd: "/var/home/ankur/repo" },
   });
   assert.equal(steerTerminal.input.safeParse({ message: "x", workdir: "relative" }).success, false);
 });
@@ -81,13 +81,13 @@ test("list_terminals lists the caller's own tasks, and everyone's with all", asy
   await nas.startTask("terminal", { agent_id: "a2", message: "tests" });
   await nas.steerBrowser({ agent_id: "a1", message: "inbox" });
   const task = nas.tasks.get("task/terminal/1")!;
-  nas.tasks.set(task.task, { ...task, state: "/var/home/dadi/repo", last_activity: new Date(Date.now() - 12 * 60_000).toISOString(), status: "idle" });
+  nas.tasks.set(task.task, { ...task, state: "/var/home/ankur/repo", last_activity: new Date(Date.now() - 12 * 60_000).toISOString(), status: "idle" });
 
   const own = JSON.parse((await listTerminals.handler(ctx, {})).content).terminals;
-  assert.deepEqual(own, [{ id: "task/terminal/1", status: "idle", purpose: "portal", current: "/var/home/dadi/repo", idle_minutes: 12 }]);
+  assert.deepEqual(own, [{ id: "task/terminal/1", status: "idle", purpose: "portal", current: "/var/home/ankur/repo", idle_minutes: 12 }]);
   nas.tasks.set(task.task, { ...nas.tasks.get(task.task)!, tab: "t-task-1" });
   const open = JSON.parse((await listTerminals.handler(ctx, {})).content).terminals;
-  assert.deepEqual(open[0], { id: "task/terminal/1", status: "idle", tab: "t-task-1", purpose: "portal", current: "/var/home/dadi/repo", idle_minutes: 12 });
+  assert.deepEqual(open[0], { id: "task/terminal/1", status: "idle", tab: "t-task-1", purpose: "portal", current: "/var/home/ankur/repo", idle_minutes: 12 });
   const everyone = JSON.parse((await listTerminals.handler(ctx, { all: true })).content).terminals as Array<{ id: string; owner: string }>;
   assert.deepEqual(everyone.map((entry) => [entry.id, entry.owner]), [["task/terminal/1", "a1"], ["task/terminal/2", "a2"]], "browser runs are not terminals");
 });

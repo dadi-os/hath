@@ -6,12 +6,12 @@
 
 import { HathError } from "../errors.js";
 
-/** The dadi home on the box, where uploads live. */
-export const BOX_HOME = "/var/home/dadi";
+/** Ankur's home on the box, where uploads live. */
+export const FILES_HOME = "/var/home/ankur";
 
 /** The Inbox folder for uploads made in the month `now` falls in (local time), as `<home>/Inbox/<yyyy-mm>`. */
 export function inboxFolder(now: Date): string {
-  return `${BOX_HOME}/Inbox/${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return `${FILES_HOME}/Inbox/${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
 /** encodeSegment is one path segment as a link carries it. */

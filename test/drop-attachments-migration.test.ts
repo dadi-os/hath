@@ -49,37 +49,37 @@ async function migrate(contents: Record<string, string>, rows: Row[]): Promise<R
 
 test("a message's files become links in position order, after a blank line when it has text", async () => {
   const result = await migrate({ m1: "see these", m2: "" }, [
-    { message: "m1", position: 1, filename: "b.pdf", path: "/var/home/dadi/Inbox/2026-10/b.pdf" },
-    { message: "m1", position: 0, filename: "a.txt", path: "/var/home/dadi/Inbox/2026-10/a.txt" },
-    { message: "m2", position: 0, filename: "c.png", path: "/var/home/dadi/Inbox/2026-10/c.png" },
+    { message: "m1", position: 1, filename: "b.pdf", path: "/var/home/ankur/Inbox/2026-10/b.pdf" },
+    { message: "m1", position: 0, filename: "a.txt", path: "/var/home/ankur/Inbox/2026-10/a.txt" },
+    { message: "m2", position: 0, filename: "c.png", path: "/var/home/ankur/Inbox/2026-10/c.png" },
   ]);
   assert.equal(
     result.m1,
-    "see these\n\n[a.txt](box:///var/home/dadi/Inbox/2026-10/a.txt)\n[b.pdf](box:///var/home/dadi/Inbox/2026-10/b.pdf)",
+    "see these\n\n[a.txt](box:///var/home/ankur/Inbox/2026-10/a.txt)\n[b.pdf](box:///var/home/ankur/Inbox/2026-10/b.pdf)",
   );
-  assert.equal(result.m2, "[c.png](box:///var/home/dadi/Inbox/2026-10/c.png)");
+  assert.equal(result.m2, "[c.png](box:///var/home/ankur/Inbox/2026-10/c.png)");
 });
 
 test("a file two rows share is linked once, and an unbound row adds nothing", async () => {
-  const shared = "/var/home/dadi/Inbox/2026-10/a.txt";
+  const shared = "/var/home/ankur/Inbox/2026-10/a.txt";
   const result = await migrate({ m1: "x", m2: "y" }, [
     { message: "m1", position: 0, filename: "a.txt", path: shared },
     { message: "m1", position: 1, filename: "a.txt", path: shared },
-    { message: null, position: 0, filename: "unbound.txt", path: "/var/home/dadi/.dadi/attachments/8/unbound.txt" },
+    { message: null, position: 0, filename: "unbound.txt", path: "/var/lib/dadi-agent/.dadi/attachments/8/unbound.txt" },
   ]);
-  assert.equal(result.m1, "x\n\n[a.txt](box:///var/home/dadi/Inbox/2026-10/a.txt)");
+  assert.equal(result.m1, "x\n\n[a.txt](box:///var/home/ankur/Inbox/2026-10/a.txt)");
   assert.equal(result.m2, "y");
 });
 
 test("the SQL encoding is the one the runtime and the clients write", async () => {
-  const path = "/var/home/dadi/Inbox/2026-11/Résumé (final) [v2] 100%.pdf";
+  const path = "/var/home/ankur/Inbox/2026-11/Résumé (final) [v2] 100%.pdf";
   const filename = "Résumé (final) [v2] 100%.pdf";
   const result = await migrate({ m1: "" }, [{ message: "m1", position: 0, filename, path }]);
   assert.equal(result.m1, fileLink(path).replace("](file://", "](box://"));
 });
 
 test("a message's file that is not in the Inbox yet stops the migration before anything changes", async () => {
-  for (const path of [null, "/var/home/dadi/.dadi/attachments/1/a.txt"]) {
+  for (const path of [null, "/var/lib/dadi-agent/.dadi/attachments/1/a.txt"]) {
     await assert.rejects(
       migrate({ m1: "x" }, [{ message: "m1", position: 0, filename: "a.txt", path }]),
       /run scripts\/move-attachments-to-inbox\.ts first/,

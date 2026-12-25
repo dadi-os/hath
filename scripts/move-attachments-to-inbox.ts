@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 import { loadConfig } from "../src/config.js";
 import { createNasClient, type NasClient } from "../src/nas/client.js";
-import { BOX_HOME, inboxFolder } from "../src/runtime/file-link.js";
+import { FILES_HOME, inboxFolder } from "../src/runtime/file-link.js";
 import { safeName } from "../src/runtime/files.js";
 
 /** Largest file the move reads in one piece. */
@@ -41,7 +41,7 @@ export async function moveAttachmentsToInbox(
     FROM "attachments" a JOIN "messages" m ON m."id" = a."message_id"
     ORDER BY m."created_at", a."position", a."id"
   `;
-  const inboxPrefix = `${BOX_HOME}/Inbox/`;
+  const inboxPrefix = `${FILES_HOME}/Inbox/`;
   const moved = new Map<string, string>();
   let copied = 0;
   let alreadyInInbox = 0;

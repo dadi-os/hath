@@ -40,8 +40,8 @@ test("activity sentences come from the call's own arguments, one clipped line ea
   const say = (name: string, input: unknown) => toolActivity({ name, input });
   assert.equal(say("web_fetch", { urls: ["https://www.piazza.com/class/x"] }), "Reading piazza.com");
   assert.equal(say("web_fetch", { urls: ["https://piazza.com/a", "https://d2l.msu.edu/b", "https://x.org"] }), "Reading piazza.com and 2 more");
-  assert.equal(say("read_file", { path: "/var/home/dadi/School/Semester%201/CSE%20335/syllabus.pdf" }), "Reading syllabus.pdf");
-  assert.equal(say("read_file", { path: "/var/home/dadi/Projects/Dadi/README.md" }), "Reading README.md");
+  assert.equal(say("read_file", { path: "/var/home/ankur/School/Semester%201/CSE%20335/syllabus.pdf" }), "Reading syllabus.pdf");
+  assert.equal(say("read_file", { path: "/var/home/ankur/Projects/Dadi/README.md" }), "Reading README.md");
   assert.equal(say("edit_file", { path: "/tmp/notes.md", old: "a", new: "b" }), "Editing notes.md");
   assert.equal(say("find_files", { name: "*.pdf" }), "Looking for *.pdf");
   assert.equal(say("find_files", { text: "exam  \n date" }), "Searching files for “exam date”");

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { sweepCaches } from "../src/runtime/retention.js";
 import { mockNas } from "./helpers.js";
 
-const DIR = "/var/home/dadi/.dadi";
+const DIR = "/var/lib/dadi-agent/.dadi";
 const NOW = new Date("2026-10-29T12:00:00Z");
 const DAY_SECONDS = 24 * 60 * 60;
 
