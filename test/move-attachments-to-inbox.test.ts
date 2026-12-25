@@ -10,7 +10,7 @@ after(async () => {
   await handle.close();
 });
 
-const OLD = "/var/lib/dadi-agent/.dadi/attachments";
+const OLD = "/var/home/dadi/.dadi/attachments";
 
 type Seed = { id: string; message: string; filename: string; path: string | null; text?: string; data?: Buffer };
 type Sql = Parameters<typeof moveAttachmentsToInbox>[0];

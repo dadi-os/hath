@@ -70,7 +70,7 @@ backoff_ms = [500, 1000, 2000]
 # own folder, so agents' terminals and read_file reach it like any other file. Ankur's
 # uploads are not here: they land in ~/Inbox/<yyyy-mm>/, browser downloads in
 # ~/Inbox/Downloads/.
-dir = "/var/lib/dadi-agent/.dadi"
+dir = "/var/home/dadi/.dadi"
 # How many days a cache file under results/ or pdf/ is kept before the daily sweep deletes it.
 cache_retention_days = 30
 

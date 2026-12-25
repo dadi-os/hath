@@ -201,7 +201,7 @@ A call whose service decides a request is too slow to wait for (`control_device`
 
 ### Files on the box
 
-Everything Hath keeps as a file lives under `[files].dir` (`/var/lib/dadi-agent/.dadi`) and is written through Nas: `results/<tool_use_id>.txt` (a tool result over 400 characters, saved whole; the transcript's `[too large]` receipts name the path, and `read_file` reopens it; `read_file`, `find_files`, `yield` and `wait` results are not saved) and `pdf/` (above). `results/` and `pdf/` are caches: a daily sweep (`src/runtime/retention.ts`, run from the scheduler tick) deletes the files in them older than `[files].cache_retention_days`. Nas's filesystem API has no stat or delete, so the sweep lists and removes through a Nas terminal.
+Everything Hath keeps as a file lives under `[files].dir` (`/var/home/dadi/.dadi`) and is written through Nas: `results/<tool_use_id>.txt` (a tool result over 400 characters, saved whole; the transcript's `[too large]` receipts name the path, and `read_file` reopens it; `read_file`, `find_files`, `yield` and `wait` results are not saved) and `pdf/` (above). `results/` and `pdf/` are caches: a daily sweep (`src/runtime/retention.ts`, run from the scheduler tick) deletes the files in them older than `[files].cache_retention_days`. Nas's filesystem API has no stat or delete, so the sweep lists and removes through a Nas terminal.
 
 ### Ghar (house)
 
